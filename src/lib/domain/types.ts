@@ -1,5 +1,7 @@
 export type Granularity = "daily" | "hourly";
 
+export type RulerMode = "fixed_now" | "as_of_cursor";
+
 export type UnitSystem = "metric" | "imperial";
 
 export type ProviderId =
@@ -112,6 +114,8 @@ export interface ForecastResponse {
   providers: ProviderBundle[];
   tracked: boolean;
   hourlyDayOffset: number;
+  pastDays: number;
+  forecastDays: number;
 }
 
 export interface TrackedLocationRecord {

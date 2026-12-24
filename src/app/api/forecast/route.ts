@@ -47,6 +47,19 @@ export async function GET(request: Request) {
     ? Math.trunc(rawDayOffset)
     : 0;
 
+  const rawPastDays = searchParams.get("pastDays");
+  const parsedPastDays = rawPastDays !== null ? Number(rawPastDays) : NaN;
+  const pastDays = Number.isFinite(parsedPastDays)
+    ? Math.max(0, Math.min(30, Math.trunc(parsedPastDays)))
+    : undefined;
+
+  const rawForecastDays = searchParams.get("forecastDays");
+  const parsedForecastDays =
+    rawForecastDays !== null ? Number(rawForecastDays) : NaN;
+  const forecastDays = Number.isFinite(parsedForecastDays)
+    ? Math.max(1, Math.min(16, Math.trunc(parsedForecastDays)))
+    : undefined;
+
   const location: LocationPoint = {
     id: makeLocationKey(lat, lon),
     name:
@@ -65,6 +78,8 @@ export async function GET(request: Request) {
       granularity,
       providerIds,
       hourlyDayOffset,
+      pastDays,
+      forecastDays,
     });
 
     return NextResponse.json(forecast, {

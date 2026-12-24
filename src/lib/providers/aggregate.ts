@@ -135,3 +135,28 @@ export function sliceHourlyWindow(
     return ptMs >= startMs && ptMs < endMs;
   });
 }
+
+/**
+ * Slices an hourly series to cover [now - pastDays .. now + forecastDays] so the
+ * client can adjust duration before/after cursor and scrub in As-Of mode without refetching.
+ */
+export function sliceHourlyRange(
+  hourlyPoints: WeatherDataPoint[],
+  nowIso: string,
+  pastDays: number,
+  forecastDays: number
+): WeatherDataPoint[] {
+  if (hourlyPoints.length === 0) return [];
+  const todayDateStr = nowIso.slice(0, 10);
+  const baseMidnightMs = Date.parse(`${todayDateStr}T00:00:00Z`);
+  if (Number.isNaN(baseMidnightMs)) return hourlyPoints;
+
+  const startMs = baseMidnightMs - pastDays * 24 * 60 * 60 * 1000;
+  const endMs = baseMidnightMs + (forecastDays + 1) * 24 * 60 * 60 * 1000;
+
+  return hourlyPoints.filter((pt) => {
+    const ptMs = Date.parse(`${pt.time.slice(0, 16)}:00Z`);
+    if (Number.isNaN(ptMs)) return false;
+    return ptMs >= startMs && ptMs < endMs;
+  });
+}

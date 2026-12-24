@@ -50,7 +50,8 @@ export function computeRunDriftStats(
   scrubbedRun: ForecastRun | null,
   latestRun: ForecastRun | null,
   observedPoints: WeatherDataPoint[],
-  metricKey: MetricKey
+  metricKey: MetricKey,
+  allowedTimes?: Set<string>
 ): DriftStats {
   if (!scrubbedRun || !latestRun) {
     return {
@@ -74,6 +75,7 @@ export function computeRunDriftStats(
   let biggestFlip: DriftStats["biggestFlip"] = null;
 
   for (const [time, scrubbedPt] of scrubbedMap.entries()) {
+    if (allowedTimes && !allowedTimes.has(time)) continue;
     const latestPt = latestMap.get(time);
     const sVal = scrubbedPt.values[metricKey];
     const lVal = latestPt?.values[metricKey];
@@ -99,6 +101,7 @@ export function computeRunDriftStats(
   let latestActualCount = 0;
 
   for (const [time, obsPt] of observedMap.entries()) {
+    if (allowedTimes && !allowedTimes.has(time)) continue;
     const actualVal = obsPt.values[metricKey];
     if (typeof actualVal !== "number") continue;
 

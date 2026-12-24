@@ -1,10 +1,26 @@
 import type { Granularity, MetricCategory, MetricKey, UnitSystem } from "./types";
 
+export type MeasurementGroupId =
+  | "temperature"
+  | "liquid_precip"
+  | "snowfall"
+  | "wind_speed"
+  | "wind_direction"
+  | "percentage"
+  | "pressure"
+  | "visibility"
+  | "uv_index"
+  | "radiation";
+
 export interface MetricDefinition {
   key: MetricKey;
   label: string;
   shortLabel: string;
   category: MetricCategory;
+  /** Physical measurement group used to combine metrics with the same unit onto one chart. */
+  measurementGroup: MeasurementGroupId;
+  /** Distinct stroke/bar color when multiple metrics share a chart. */
+  seriesColor: string;
   chartStyle: "line" | "bar" | "area";
   metricUnit: string;
   imperialUnit: string;
@@ -22,6 +38,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Air Temperature (2m)",
     shortLabel: "Temp",
     category: "thermal",
+    measurementGroup: "temperature",
+    seriesColor: "#0284c7",
     chartStyle: "line",
     metricUnit: "°C",
     imperialUnit: "°F",
@@ -34,6 +52,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Daily High Temperature",
     shortLabel: "High Temp",
     category: "thermal",
+    measurementGroup: "temperature",
+    seriesColor: "#ef4444",
     chartStyle: "line",
     metricUnit: "°C",
     imperialUnit: "°F",
@@ -46,6 +66,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Daily Low Temperature",
     shortLabel: "Low Temp",
     category: "thermal",
+    measurementGroup: "temperature",
+    seriesColor: "#0891b2",
     chartStyle: "line",
     metricUnit: "°C",
     imperialUnit: "°F",
@@ -58,6 +80,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Feels-Like Temperature",
     shortLabel: "Feels Like",
     category: "thermal",
+    measurementGroup: "temperature",
+    seriesColor: "#8b5cf6",
     chartStyle: "line",
     metricUnit: "°C",
     imperialUnit: "°F",
@@ -70,6 +94,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Dew Point (2m)",
     shortLabel: "Dew Point",
     category: "thermal",
+    measurementGroup: "temperature",
+    seriesColor: "#10b981",
     chartStyle: "line",
     metricUnit: "°C",
     imperialUnit: "°F",
@@ -82,6 +108,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Total Precipitation",
     shortLabel: "Precip",
     category: "precipitation",
+    measurementGroup: "liquid_precip",
+    seriesColor: "#0284c7",
     chartStyle: "bar",
     metricUnit: "mm",
     imperialUnit: "in",
@@ -95,6 +123,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Precipitation Probability",
     shortLabel: "Precip Prob",
     category: "precipitation",
+    measurementGroup: "percentage",
+    seriesColor: "#0284c7",
     chartStyle: "area",
     metricUnit: "%",
     imperialUnit: "%",
@@ -109,6 +139,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Rain Volume",
     shortLabel: "Rain",
     category: "precipitation",
+    measurementGroup: "liquid_precip",
+    seriesColor: "#0d9488",
     chartStyle: "bar",
     metricUnit: "mm",
     imperialUnit: "in",
@@ -122,6 +154,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Snowfall",
     shortLabel: "Snow",
     category: "precipitation",
+    measurementGroup: "snowfall",
+    seriesColor: "#6366f1",
     chartStyle: "bar",
     metricUnit: "cm",
     imperialUnit: "in",
@@ -135,6 +169,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Wind Speed (10m)",
     shortLabel: "Wind",
     category: "wind",
+    measurementGroup: "wind_speed",
+    seriesColor: "#0284c7",
     chartStyle: "line",
     metricUnit: "km/h",
     imperialUnit: "mph",
@@ -148,6 +184,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Wind Gusts (10m)",
     shortLabel: "Gusts",
     category: "wind",
+    measurementGroup: "wind_speed",
+    seriesColor: "#f97316",
     chartStyle: "line",
     metricUnit: "km/h",
     imperialUnit: "mph",
@@ -161,6 +199,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Wind Direction (10m)",
     shortLabel: "Wind Dir",
     category: "wind",
+    measurementGroup: "wind_direction",
+    seriesColor: "#0d9488",
     chartStyle: "line",
     metricUnit: "°",
     imperialUnit: "°",
@@ -175,6 +215,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Relative Humidity",
     shortLabel: "Humidity",
     category: "atmosphere",
+    measurementGroup: "percentage",
+    seriesColor: "#10b981",
     chartStyle: "area",
     metricUnit: "%",
     imperialUnit: "%",
@@ -189,6 +231,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Total Cloud Cover",
     shortLabel: "Clouds",
     category: "atmosphere",
+    measurementGroup: "percentage",
+    seriesColor: "#64748b",
     chartStyle: "area",
     metricUnit: "%",
     imperialUnit: "%",
@@ -203,6 +247,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Low Cloud Cover",
     shortLabel: "Low Clouds",
     category: "atmosphere",
+    measurementGroup: "percentage",
+    seriesColor: "#f59e0b",
     chartStyle: "area",
     metricUnit: "%",
     imperialUnit: "%",
@@ -217,6 +263,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Mid Cloud Cover",
     shortLabel: "Mid Clouds",
     category: "atmosphere",
+    measurementGroup: "percentage",
+    seriesColor: "#8b5cf6",
     chartStyle: "area",
     metricUnit: "%",
     imperialUnit: "%",
@@ -231,6 +279,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "High Cloud Cover",
     shortLabel: "High Clouds",
     category: "atmosphere",
+    measurementGroup: "percentage",
+    seriesColor: "#06b6d4",
     chartStyle: "area",
     metricUnit: "%",
     imperialUnit: "%",
@@ -245,6 +295,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Surface Pressure",
     shortLabel: "Pressure",
     category: "atmosphere",
+    measurementGroup: "pressure",
+    seriesColor: "#7c3aed",
     chartStyle: "line",
     metricUnit: "hPa",
     imperialUnit: "inHg",
@@ -257,6 +309,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Visibility",
     shortLabel: "Visibility",
     category: "atmosphere",
+    measurementGroup: "visibility",
+    seriesColor: "#0ea5e9",
     chartStyle: "line",
     metricUnit: "km",
     imperialUnit: "mi",
@@ -270,6 +324,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "UV Index",
     shortLabel: "UV",
     category: "radiation",
+    measurementGroup: "uv_index",
+    seriesColor: "#eab308",
     chartStyle: "area",
     metricUnit: "UV",
     imperialUnit: "UV",
@@ -283,6 +339,8 @@ export const METRIC_DEFINITIONS: Record<MetricKey, MetricDefinition> = {
     label: "Solar Radiation",
     shortLabel: "Solar",
     category: "radiation",
+    measurementGroup: "radiation",
+    seriesColor: "#f59e0b",
     chartStyle: "area",
     metricUnit: "W/m²",
     imperialUnit: "W/m²",
@@ -325,6 +383,24 @@ export const METRIC_PRESETS: MetricPreset[] = [
         "precipitation",
         "wind_speed_10m",
         "surface_pressure",
+      ],
+    },
+  },
+  {
+    id: "thermal",
+    label: "All Temps",
+    metrics: {
+      daily: [
+        "temperature_2m_max",
+        "temperature_2m",
+        "temperature_2m_min",
+        "apparent_temperature",
+        "dew_point_2m",
+      ],
+      hourly: [
+        "temperature_2m",
+        "apparent_temperature",
+        "dew_point_2m",
       ],
     },
   },
@@ -477,4 +553,133 @@ export function formatMetricDelta(
   const sign = converted > 0.0001 ? "+" : "";
   const formatted = `${sign}${converted.toFixed(decimals)}`;
   return includeUnit ? `${formatted} ${getMetricUnit(key, units)}` : formatted;
+}
+
+export interface MetricChartGroup {
+  id: string;
+  measurementGroup: MeasurementGroupId;
+  title: string;
+  description: string;
+  metrics: MetricKey[];
+  primaryMetric: MetricKey;
+  chartStyle: "line" | "bar" | "area";
+  domain?: [number, number];
+  nonNegative?: boolean;
+  decimals: number;
+}
+
+const GROUP_TITLES: Record<MeasurementGroupId, string> = {
+  temperature: "Temperature",
+  liquid_precip: "Precipitation (Liquid)",
+  snowfall: "Snowfall",
+  wind_speed: "Wind Speed & Gusts",
+  wind_direction: "Wind Direction",
+  percentage: "Sky, Humidity & Precip Probability",
+  pressure: "Surface Pressure",
+  visibility: "Visibility",
+  uv_index: "UV Index",
+  radiation: "Solar Radiation",
+};
+
+const CLOUD_KEYS = new Set<MetricKey>([
+  "cloud_cover",
+  "cloud_cover_low",
+  "cloud_cover_mid",
+  "cloud_cover_high",
+]);
+
+/**
+ * Groups selected metrics that resolve into the same physical measurement onto a
+ * single shared chart (e.g. Air Temp, Feels-Like, Min Temp, Max Temp, Dew Point -> Temperature).
+ * Preserves the user's first-seen order. When `combineSameMeasurement` is false,
+ * returns one chart group per metric.
+ */
+export function groupMetricsForCharts(
+  activeMetrics: MetricKey[],
+  combineSameMeasurement = true
+): MetricChartGroup[] {
+  if (!combineSameMeasurement) {
+    return activeMetrics.map((key) => {
+      const def = METRIC_DEFINITIONS[key];
+      return {
+        id: key,
+        measurementGroup: def.measurementGroup,
+        title: def.label,
+        description: def.description,
+        metrics: [key],
+        primaryMetric: key,
+        chartStyle: def.chartStyle,
+        domain: def.domain,
+        nonNegative: def.nonNegative,
+        decimals: def.decimals,
+      };
+    });
+  }
+
+  const orderedGroups: MeasurementGroupId[] = [];
+  const buckets = new Map<MeasurementGroupId, MetricKey[]>();
+
+  for (const key of activeMetrics) {
+    const def = METRIC_DEFINITIONS[key];
+    if (!def) continue;
+    const existing = buckets.get(def.measurementGroup);
+    if (existing) {
+      if (!existing.includes(key)) {
+        existing.push(key);
+      }
+    } else {
+      orderedGroups.push(def.measurementGroup);
+      buckets.set(def.measurementGroup, [key]);
+    }
+  }
+
+  return orderedGroups.map((groupId) => {
+    const metrics = buckets.get(groupId)!;
+    const primaryKey = metrics[0];
+    const primaryDef = METRIC_DEFINITIONS[primaryKey];
+
+    if (metrics.length === 1) {
+      return {
+        id: primaryKey,
+        measurementGroup: groupId,
+        title: primaryDef.label,
+        description: primaryDef.description,
+        metrics,
+        primaryMetric: primaryKey,
+        chartStyle: primaryDef.chartStyle,
+        domain: primaryDef.domain,
+        nonNegative: primaryDef.nonNegative,
+        decimals: primaryDef.decimals,
+      };
+    }
+
+    const allClouds = metrics.every((m) => CLOUD_KEYS.has(m));
+    const title =
+      groupId === "percentage" && allClouds
+        ? "Cloud Cover"
+        : GROUP_TITLES[groupId];
+
+    const names = metrics.map((m) => METRIC_DEFINITIONS[m].shortLabel).join(", ");
+    const allNonNeg = metrics.every((m) => METRIC_DEFINITIONS[m].nonNegative);
+    const sharedDomain = metrics.every(
+      (m) =>
+        METRIC_DEFINITIONS[m].domain?.[0] === primaryDef.domain?.[0] &&
+        METRIC_DEFINITIONS[m].domain?.[1] === primaryDef.domain?.[1]
+    )
+      ? primaryDef.domain
+      : undefined;
+
+    return {
+      id: `group-${groupId}`,
+      measurementGroup: groupId,
+      title,
+      description: `Combined on shared scale: ${names}`,
+      metrics,
+      primaryMetric: primaryKey,
+      chartStyle: primaryDef.chartStyle,
+      domain: sharedDomain,
+      nonNegative: allNonNeg,
+      decimals: Math.max(...metrics.map((m) => METRIC_DEFINITIONS[m].decimals)),
+    };
+  });
 }

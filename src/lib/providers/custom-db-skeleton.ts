@@ -12,7 +12,7 @@ import type {
   WeatherDataPoint,
 } from "@/lib/domain/types";
 import type { SaveSnapshotInput, SnapshotStore } from "@/lib/storage/types";
-import { aggregateHourlyToDaily, sliceHourlyWindow } from "./aggregate";
+import { aggregateHourlyToDaily, sliceHourlyRange } from "./aggregate";
 import type { ProviderFetchParams, WeatherProvider } from "./types";
 
 const SKELETON_HOURLY_METRICS: MetricKey[] = [
@@ -298,10 +298,11 @@ function buildDeterministicDemoRuns(
       });
     }
 
+    void hourlyDayOffset;
     const points =
       granularity === "daily"
         ? aggregateHourlyToDaily(hourlyPoints)
-        : sliceHourlyWindow(hourlyPoints, nowIso, hourlyDayOffset);
+        : sliceHourlyRange(hourlyPoints, nowIso, pastDays, forecastDays);
 
     const issuedAt = new Date(
       now.getTime() - lead * 24 * 60 * 60 * 1000

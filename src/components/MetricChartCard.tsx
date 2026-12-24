@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { Fragment, useMemo } from "react";
 import {
   Area,
   Bar,
@@ -27,21 +27,26 @@ import {
   formatMetricValue,
   getMetricUnit,
   METRIC_DEFINITIONS,
+  type MetricChartGroup,
 } from "@/lib/domain/metrics";
 import type {
   Granularity,
   MetricKey,
   ProviderBundle,
+  RulerMode,
   UnitSystem,
   WeatherDataPoint,
 } from "@/lib/domain/types";
 
 interface MetricChartCardProps {
-  metricKey: MetricKey;
+  group: MetricChartGroup;
   granularity: Granularity;
   units: UnitSystem;
   timelineTimes: string[];
-  nowIso: string;
+  cursorIso: string;
+  realNowIso: string;
+  showRealNowMarker: boolean;
+  rulerMode: RulerMode;
   observed: WeatherDataPoint[];
   bundles: ProviderBundle[];
   scrubLeadDays: number;
@@ -54,10 +59,18 @@ interface MetricChartCardProps {
 type ChartRow = {
   time: string;
   label: string;
-  isPast: boolean;
-  actual: number | null;
+  isBeforeCursor: boolean;
+  isRealPast: boolean;
   [seriesKey: string]: string | number | boolean | null | undefined;
 };
+
+const METRIC_DASH_PATTERNS: Array<string | undefined> = [
+  undefined,
+  "7 3",
+  "3 3",
+  "10 3 2 3",
+  "4 2 1 2",
+];
 
 function formatAxisTick(timeIso: string, granularity: Granularity): string {
   if (granularity === "daily") {
@@ -69,7 +82,6 @@ function formatAxisTick(timeIso: string, granularity: Granularity): string {
       timeZone: "UTC",
     });
   }
-  // Hourly: show "Dec 22 06h" at midnight/noon, or "15h" otherwise
   const hr = timeIso.slice(11, 13);
   if (hr === "00" || hr === "12") {
     const dt = new Date(`${timeIso.slice(0, 10)}T12:00:00Z`);
@@ -109,6 +121,25 @@ function formatTooltipHeader(timeIso: string, granularity: Granularity): string 
   return `${dayStr} · ${timeIso.slice(11, 16)}`;
 }
 
+function formatCursorShort(timeIso: string, granularity: Granularity): string {
+  const dt = new Date(`${timeIso.slice(0, 10)}T12:00:00Z`);
+  const dayStr = Number.isNaN(dt.getTime())
+    ? timeIso.slice(5, 10)
+    : dt.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      });
+  if (granularity === "daily") return dayStr;
+  return `${dayStr} ${timeIso.slice(11, 13)}h`;
+}
+
+function formatLeadTag(leadDays: number): string {
+  if (leadDays <= 0) return "D-0";
+  if (leadDays < 1) return `-${Math.max(1, Math.round(leadDays * 24))}h`;
+  return `D-${Number.isInteger(leadDays) ? leadDays : leadDays.toFixed(1)}`;
+}
+
 function indexMetric(
   points: WeatherDataPoint[] | undefined,
   metricKey: MetricKey
@@ -122,12 +153,33 @@ function indexMetric(
   return map;
 }
 
+interface RenderSeriesMeta {
+  id: string;
+  metricKey: MetricKey;
+  metricShortLabel: string;
+  providerId: string;
+  providerShortName: string;
+  scrubLabel: string;
+  color: string;
+  dashPattern?: string;
+  hasDistinctLatest: boolean;
+  scrubKey: string;
+  latestKey: string;
+  pinnedKey: string;
+  rawScrubKey: string;
+  rawLatestKey: string;
+  rawPinnedKey: string;
+}
+
 export function MetricChartCard({
-  metricKey,
+  group,
   granularity,
   units,
   timelineTimes,
-  nowIso,
+  cursorIso,
+  realNowIso,
+  showRealNowMarker,
+  rulerMode,
   observed,
   bundles,
   scrubLeadDays,
@@ -136,21 +188,30 @@ export function MetricChartCard({
   showActualOverlay,
   showRunFan,
 }: MetricChartCardProps) {
-  const def = METRIC_DEFINITIONS[metricKey];
-  const unitLabel = getMetricUnit(metricKey, units);
+  const primaryMetric = group.primaryMetric;
+  const primaryDef = METRIC_DEFINITIONS[primaryMetric];
+  const unitLabel = getMetricUnit(primaryMetric, units);
   const primaryBundle = bundles[0] ?? null;
+  const isMultiMetric = group.metrics.length > 1;
+  const isMultiProvider = bundles.length > 1;
 
   const {
     rows,
-    nowReferenceLabel,
+    cursorReferenceLabel,
+    realNowReferenceLabel,
     firstLabel,
     hasAnyData,
     driftStats,
     stabilityScore,
-    fanSeriesKeys,
-    activeSeriesMeta,
+    fanSeriesMeta,
+    seriesMeta,
   } = useMemo(() => {
-    const observedMap = indexMetric(observed, metricKey);
+    const allowedSet = new Set(timelineTimes);
+
+    const observedMaps = new Map<MetricKey, Map<string, number | null>>();
+    for (const mKey of group.metrics) {
+      observedMaps.set(mKey, indexMetric(observed, mKey));
+    }
 
     const providerRuns = bundles.map((bundle) => {
       const scrubbed = selectClosestRun(bundle.runs, scrubLeadDays);
@@ -159,73 +220,158 @@ export function MetricChartCard({
         pinnedLeadDays !== null
           ? selectClosestRun(bundle.runs, pinnedLeadDays)
           : null;
+
+      const scrubbedMaps = new Map<MetricKey, Map<string, number | null>>();
+      const latestMaps = new Map<MetricKey, Map<string, number | null>>();
+      const pinnedMaps = new Map<MetricKey, Map<string, number | null>>();
+      for (const mKey of group.metrics) {
+        scrubbedMaps.set(mKey, indexMetric(scrubbed?.points, mKey));
+        latestMaps.set(mKey, indexMetric(latest?.points, mKey));
+        pinnedMaps.set(mKey, indexMetric(pinned?.points, mKey));
+      }
+
       return {
         bundle,
         scrubbed,
         latest,
         pinned,
-        scrubbedMap: indexMetric(scrubbed?.points, metricKey),
-        latestMap: indexMetric(latest?.points, metricKey),
-        pinnedMap: indexMetric(pinned?.points, metricKey),
+        scrubbedMaps,
+        latestMaps,
+        pinnedMaps,
       };
     });
 
-    // Optional faint spaghetti fan from primary provider's runs
-    const fanRuns =
-      showRunFan && primaryBundle ? primaryBundle.runs : [];
-    const fanMaps = fanRuns.map((run) => ({
-      key: `fan_${run.runId}`,
-      map: indexMetric(run.points, metricKey),
-    }));
+    const fanRuns = showRunFan && primaryBundle ? primaryBundle.runs : [];
+    const builtFanMeta: Array<{
+      key: string;
+      metricKey: MetricKey;
+      color: string;
+      map: Map<string, number | null>;
+    }> = [];
 
-    const nowRef = timelineTimes.reduce<string | null>(
-      (acc, t) => (t <= nowIso ? t : acc),
-      null
-    );
+    for (const mKey of group.metrics) {
+      const mColor = isMultiMetric
+        ? METRIC_DEFINITIONS[mKey].seriesColor
+        : primaryBundle?.color ?? "#64748b";
+      for (const run of fanRuns) {
+        builtFanMeta.push({
+          key: `fan__${mKey}__${run.runId}`,
+          metricKey: mKey,
+          color: mColor,
+          map: indexMetric(run.points, mKey),
+        });
+      }
+    }
+
+    const cursorRef = timelineTimes.includes(cursorIso)
+      ? cursorIso
+      : timelineTimes.reduce<string | null>(
+          (acc, t) => (t <= cursorIso ? t : acc),
+          null
+        );
+
+    const realNowRef =
+      showRealNowMarker && timelineTimes.includes(realNowIso)
+        ? realNowIso
+        : null;
+
+    const builtSeriesMeta: RenderSeriesMeta[] = [];
+    group.metrics.forEach((mKey, metricIdx) => {
+      const mDef = METRIC_DEFINITIONS[mKey];
+      for (const pr of providerRuns) {
+        const pid = pr.bundle.providerId;
+        const color =
+          isMultiMetric && !isMultiProvider
+            ? mDef.seriesColor
+            : pr.bundle.color;
+        const dashPattern =
+          isMultiMetric && isMultiProvider
+            ? METRIC_DASH_PATTERNS[metricIdx % METRIC_DASH_PATTERNS.length]
+            : undefined;
+
+        builtSeriesMeta.push({
+          id: `${mKey}__${pid}`,
+          metricKey: mKey,
+          metricShortLabel: mDef.shortLabel,
+          providerId: pid,
+          providerShortName: pr.bundle.shortName,
+          scrubLabel: pr.scrubbed?.label ?? "No run",
+          color,
+          dashPattern,
+          hasDistinctLatest: Boolean(
+            pr.scrubbed && pr.latest && pr.scrubbed.runId !== pr.latest.runId
+          ),
+          scrubKey: `scrub__${mKey}__${pid}`,
+          latestKey: `latest__${mKey}__${pid}`,
+          pinnedKey: `pinned__${mKey}__${pid}`,
+          rawScrubKey: `raw_scrub__${mKey}__${pid}`,
+          rawLatestKey: `raw_latest__${mKey}__${pid}`,
+          rawPinnedKey: `raw_pinned__${mKey}__${pid}`,
+        });
+      }
+    });
 
     const builtRows: ChartRow[] = timelineTimes.map((time) => {
-      const isPast = time <= nowIso;
-
-      const rawActual = observedMap.get(time) ?? null;
-      const convertedActual = convertMetricValue(metricKey, rawActual, units);
-
       const row: ChartRow = {
         time,
         label: formatAxisTick(time, granularity),
-        isPast,
-        actual: convertedActual,
-        raw_actual: rawActual,
+        isBeforeCursor: time <= cursorIso,
+        isRealPast: time <= realNowIso,
       };
 
-      for (const pr of providerRuns) {
-        const pid = pr.bundle.providerId;
-        const rawScrub = pr.scrubbedMap.get(time) ?? null;
-        const rawLatest = pr.latestMap.get(time) ?? null;
-        const rawPinned = pr.pinnedMap.get(time) ?? null;
+      for (const mKey of group.metrics) {
+        const rawActual = observedMaps.get(mKey)?.get(time) ?? null;
+        row[`actual__${mKey}`] = convertMetricValue(mKey, rawActual, units);
+        row[`raw_actual__${mKey}`] = rawActual;
 
-        row[`scrub_${pid}`] = convertMetricValue(metricKey, rawScrub, units);
-        row[`latest_${pid}`] = convertMetricValue(metricKey, rawLatest, units);
-        row[`pinned_${pid}`] = convertMetricValue(metricKey, rawPinned, units);
-        row[`raw_scrub_${pid}`] = rawScrub;
-        row[`raw_latest_${pid}`] = rawLatest;
-        row[`raw_pinned_${pid}`] = rawPinned;
+        for (const pr of providerRuns) {
+          const pid = pr.bundle.providerId;
+          const rawScrub = pr.scrubbedMaps.get(mKey)?.get(time) ?? null;
+          const rawLatest = pr.latestMaps.get(mKey)?.get(time) ?? null;
+          const rawPinned = pr.pinnedMaps.get(mKey)?.get(time) ?? null;
+
+          row[`scrub__${mKey}__${pid}`] = convertMetricValue(
+            mKey,
+            rawScrub,
+            units
+          );
+          row[`latest__${mKey}__${pid}`] = convertMetricValue(
+            mKey,
+            rawLatest,
+            units
+          );
+          row[`pinned__${mKey}__${pid}`] = convertMetricValue(
+            mKey,
+            rawPinned,
+            units
+          );
+          row[`raw_scrub__${mKey}__${pid}`] = rawScrub;
+          row[`raw_latest__${mKey}__${pid}`] = rawLatest;
+          row[`raw_pinned__${mKey}__${pid}`] = rawPinned;
+        }
       }
 
-      for (const fm of fanMaps) {
-        row[fm.key] = convertMetricValue(metricKey, fm.map.get(time) ?? null, units);
+      for (const fm of builtFanMeta) {
+        row[fm.key] = convertMetricValue(
+          fm.metricKey,
+          fm.map.get(time) ?? null,
+          units
+        );
       }
 
       return row;
     });
 
-    const foundData = builtRows.some((row) => {
-      if (row.actual !== null) return true;
-      return providerRuns.some(
-        (pr) =>
-          row[`scrub_${pr.bundle.providerId}`] !== null ||
-          row[`latest_${pr.bundle.providerId}`] !== null
-      );
-    });
+    const foundData = builtRows.some((row) =>
+      group.metrics.some((mKey) => {
+        if (row[`actual__${mKey}`] !== null) return true;
+        return providerRuns.some(
+          (pr) =>
+            row[`scrub__${mKey}__${pr.bundle.providerId}`] !== null ||
+            row[`latest__${mKey}__${pr.bundle.providerId}`] !== null
+        );
+      })
+    );
 
     const primaryScrubbed = primaryBundle
       ? selectClosestRun(primaryBundle.runs, scrubLeadDays)
@@ -238,92 +384,126 @@ export function MetricChartCard({
       primaryScrubbed,
       primaryLatest,
       observed,
-      metricKey
+      primaryMetric,
+      allowedSet
     );
 
     const volatility = primaryBundle
-      ? computeRunVolatility(primaryBundle.runs, timelineTimes, metricKey)
+      ? computeRunVolatility(primaryBundle.runs, timelineTimes, primaryMetric)
       : [];
-    const stability = computeStabilityScore(volatility, metricKey);
+    const stability = computeStabilityScore(volatility, primaryMetric);
 
     return {
       rows: builtRows,
-      nowReferenceLabel: nowRef,
+      cursorReferenceLabel: cursorRef,
+      realNowReferenceLabel: realNowRef,
       firstLabel: timelineTimes[0] ?? null,
       hasAnyData: foundData,
       driftStats: stats,
       stabilityScore: stability,
-      fanSeriesKeys: fanMaps.map((f) => f.key),
-      activeSeriesMeta: providerRuns.map((pr) => ({
-        providerId: pr.bundle.providerId,
-        shortName: pr.bundle.shortName,
-        color: pr.bundle.color,
-        scrubLabel: pr.scrubbed?.label ?? "No run",
-        hasDistinctLatest:
-          pr.scrubbed && pr.latest && pr.scrubbed.runId !== pr.latest.runId,
-      })),
+      fanSeriesMeta: builtFanMeta,
+      seriesMeta: builtSeriesMeta,
     };
   }, [
     bundles,
+    cursorIso,
     granularity,
-    metricKey,
-    nowIso,
+    group.metrics,
+    isMultiMetric,
+    isMultiProvider,
     observed,
     pinnedLeadDays,
     primaryBundle,
+    primaryMetric,
+    realNowIso,
     scrubLeadDays,
+    showRealNowMarker,
     showRunFan,
     timelineTimes,
     units,
   ]);
 
-  const yDomain: [number | string, number | string] = def.domain
-    ? def.domain
-    : def.nonNegative
+  const yDomain: [number | string, number | string] = group.domain
+    ? group.domain
+    : group.nonNegative
       ? [0, "auto"]
       : ["auto", "auto"];
 
-  const isBarMetric = def.chartStyle === "bar";
-  const isAreaMetric = def.chartStyle === "area";
+  const isBarGroup = group.chartStyle === "bar";
+  const isAreaGroup = group.chartStyle === "area";
+
+  const cursorLabelText =
+    rulerMode === "fixed_now"
+      ? "Now"
+      : scrubLeadDays <= 0
+        ? "Now (D-0)"
+        : `${formatLeadTag(scrubLeadDays)} · ${formatCursorShort(cursorIso, granularity)}`;
 
   return (
-    <article className="chart-card" id={`chart-card-${metricKey}`}>
+    <article className="chart-card" id={`chart-card-${group.id}`}>
       <div className="chart-card-head">
         <div>
           <h2 className="chart-title">
-            {def.label}
+            {group.title}
             <span className="chart-unit mono">{unitLabel}</span>
           </h2>
-          <p className="chart-desc">{def.description}</p>
+          {isMultiMetric ? (
+            <div className="chart-metric-pills">
+              {group.metrics.map((mKey) => {
+                const mDef = METRIC_DEFINITIONS[mKey];
+                return (
+                  <span key={mKey} className="chart-metric-pill">
+                    {!isMultiProvider && (
+                      <span
+                        className="color-dot"
+                        style={{ backgroundColor: mDef.seriesColor }}
+                      />
+                    )}
+                    {mDef.shortLabel}
+                  </span>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="chart-desc">{group.description}</p>
+          )}
         </div>
 
         <div className="chart-badges">
           {driftStats.avgShiftFromScrubbed !== null && (
             <span
               className="stat-badge mono"
-              title="Mean shift from scrubbed run to latest forecast (Latest − Scrubbed)"
+              title={`Mean shift from scrubbed run to latest forecast for ${primaryDef.label} (Latest − Scrubbed)`}
             >
-              Δ Latest:{" "}
+              {isMultiMetric ? `${primaryDef.shortLabel} ` : ""}Δ Latest:{" "}
               <strong>
-                {formatMetricDelta(metricKey, driftStats.avgShiftFromScrubbed, units)}
+                {formatMetricDelta(
+                  primaryMetric,
+                  driftStats.avgShiftFromScrubbed,
+                  units
+                )}
               </strong>
             </span>
           )}
           {driftStats.maeVsActual !== null && (
             <span
               className="stat-badge mono"
-              title="Mean Absolute Error of scrubbed run against observed past actuals"
+              title={`Mean Absolute Error of scrubbed run against observed actuals for ${primaryDef.label}`}
             >
               MAE:{" "}
               <strong>
-                {formatMetricValue(metricKey, driftStats.maeVsActual, units)}
+                {formatMetricValue(
+                  primaryMetric,
+                  driftStats.maeVsActual,
+                  units
+                )}
               </strong>
             </span>
           )}
           {stabilityScore !== null && (
             <span
               className="stat-badge mono"
-              title="Consistency score across historical runs (0–100%)"
+              title={`Consistency score across historical runs for ${primaryDef.label} (0–100%)`}
             >
               Stability: <strong>{stabilityScore}%</strong>
             </span>
@@ -333,7 +513,7 @@ export function MetricChartCard({
 
       {!hasAnyData ? (
         <div className="empty-state">
-          No data for <strong>{def.label}</strong> from the currently selected
+          No data for <strong>{group.title}</strong> from the currently selected
           weather source(s). Try enabling <strong>Best Match</strong> or{" "}
           <strong>GFS</strong>.
         </div>
@@ -343,7 +523,7 @@ export function MetricChartCard({
             <ComposedChart
               data={rows}
               syncId="weather-drift-sync"
-              margin={{ top: 8, right: 14, left: -8, bottom: 2 }}
+              margin={{ top: 10, right: 14, left: -8, bottom: 2 }}
             >
               <CartesianGrid
                 stroke="var(--grid-stroke)"
@@ -351,18 +531,22 @@ export function MetricChartCard({
                 vertical={false}
               />
 
-              {firstLabel && nowReferenceLabel && (
-                <ReferenceArea
-                  x1={firstLabel}
-                  x2={nowReferenceLabel}
-                  fill="var(--bg-past-zone)"
-                  ifOverflow="extendDomain"
-                />
-              )}
+              {firstLabel &&
+                cursorReferenceLabel &&
+                firstLabel !== cursorReferenceLabel && (
+                  <ReferenceArea
+                    x1={firstLabel}
+                    x2={cursorReferenceLabel}
+                    fill="var(--bg-past-zone)"
+                    ifOverflow="extendDomain"
+                  />
+                )}
 
               <XAxis
                 dataKey="time"
-                tickFormatter={(val: string) => formatAxisTick(val, granularity)}
+                tickFormatter={(val: string) =>
+                  formatAxisTick(val, granularity)
+                }
                 tick={{ fontSize: 11, fill: "var(--text-muted)" }}
                 axisLine={{ stroke: "var(--border-hairline)" }}
                 tickLine={false}
@@ -377,7 +561,7 @@ export function MetricChartCard({
                 width={48}
                 tickFormatter={(val: number) =>
                   Number.isFinite(val)
-                    ? val.toFixed(def.decimals === 0 ? 0 : 1)
+                    ? val.toFixed(group.decimals === 0 ? 0 : 1)
                     : ""
                 }
               />
@@ -389,93 +573,89 @@ export function MetricChartCard({
                   const row = payload[0]?.payload as ChartRow | undefined;
                   if (!row) return null;
 
-                  const rawActual = row.raw_actual as number | null | undefined;
+                  const badgeText =
+                    rulerMode === "fixed_now"
+                      ? row.isRealPast
+                        ? "OBSERVED"
+                        : "FORECAST"
+                      : row.isBeforeCursor
+                        ? "BEFORE RUN"
+                        : row.isRealPast
+                          ? "PAST FORECAST"
+                          : "FORECAST";
+
+                  const badgeColor =
+                    rulerMode === "fixed_now"
+                      ? row.isRealPast
+                        ? "var(--text-muted)"
+                        : "var(--accent-primary)"
+                      : row.isBeforeCursor
+                        ? "var(--text-muted)"
+                        : row.isRealPast
+                          ? "var(--pinned-line)"
+                          : "var(--accent-primary)";
 
                   return (
                     <div className="drift-tooltip">
                       <div className="drift-tooltip-time">
-                        <span>{formatTooltipHeader(row.time, granularity)}</span>
+                        <span>
+                          {formatTooltipHeader(row.time, granularity)}
+                        </span>
                         <span
                           className="mono"
-                          style={{
-                            fontSize: "0.68rem",
-                            color: row.isPast
-                              ? "var(--text-muted)"
-                              : "var(--accent-primary)",
-                          }}
+                          style={{ fontSize: "0.66rem", color: badgeColor }}
                         >
-                          {row.isPast ? "OBSERVED" : "FORECAST"}
+                          {badgeText}
                         </span>
                       </div>
 
-                      {showActualOverlay &&
-                        rawActual !== null &&
-                        rawActual !== undefined && (
-                          <div className="drift-tooltip-row">
-                            <span className="drift-tooltip-name">
-                              <span
-                                className="color-dot"
-                                style={{ backgroundColor: "var(--actual-line)" }}
-                              />
-                              Observed Actual
-                            </span>
-                            <strong className="mono">
-                              {formatMetricValue(metricKey, rawActual, units)}
-                            </strong>
-                          </div>
-                        )}
+                      {group.metrics.map((mKey, mIdx) => {
+                        const mDef = METRIC_DEFINITIONS[mKey];
+                        const rawActual = row[`raw_actual__${mKey}`] as
+                          | number
+                          | null
+                          | undefined;
+                        const metricSeries = seriesMeta.filter(
+                          (s) => s.metricKey === mKey
+                        );
 
-                      {activeSeriesMeta.map((series) => {
-                        const rawScrub = row[
-                          `raw_scrub_${series.providerId}`
-                        ] as number | null | undefined;
-                        const rawLatest = row[
-                          `raw_latest_${series.providerId}`
-                        ] as number | null | undefined;
-                        const rawPinned = row[
-                          `raw_pinned_${series.providerId}`
-                        ] as number | null | undefined;
+                        // Compact single-line layout when multiple metrics share a chart for a single provider
+                        if (isMultiMetric && !isMultiProvider && metricSeries.length === 1) {
+                          const series = metricSeries[0];
+                          const rawScrub = row[series.rawScrubKey] as
+                            | number
+                            | null
+                            | undefined;
+                          const rawLatest = row[series.rawLatestKey] as
+                            | number
+                            | null
+                            | undefined;
+                          const deltaLatest =
+                            typeof rawScrub === "number" &&
+                            typeof rawLatest === "number"
+                              ? rawLatest - rawScrub
+                              : null;
 
-                        const deltaLatest =
-                          typeof rawScrub === "number" &&
-                          typeof rawLatest === "number"
-                            ? rawLatest - rawScrub
-                            : null;
-
-                        return (
-                          <div key={series.providerId} style={{ marginTop: 4 }}>
-                            <div className="drift-tooltip-row">
-                              <span className="drift-tooltip-name">
-                                <span
-                                  className="color-dot"
-                                  style={{ backgroundColor: series.color }}
-                                />
-                                {series.shortName} (Scrubbed)
-                              </span>
-                              <strong className="mono">
-                                {formatMetricValue(metricKey, rawScrub, units)}
-                              </strong>
-                            </div>
-
-                            {showLatestOverlay &&
-                              series.hasDistinctLatest &&
-                              rawLatest !== null &&
-                              rawLatest !== undefined && (
-                                <div
-                                  className="drift-tooltip-row"
-                                  style={{ paddingLeft: 14, opacity: 0.85 }}
-                                >
-                                  <span className="drift-tooltip-name">
-                                    Latest Ref
-                                  </span>
-                                  <span className="mono">
-                                    {formatMetricValue(metricKey, rawLatest, units)}
-                                    {deltaLatest !== null && (
+                          return (
+                            <div
+                              key={mKey}
+                              className={mIdx > 0 ? "drift-tooltip-compact-item" : undefined}
+                            >
+                              <div className="drift-tooltip-row">
+                                <span className="drift-tooltip-name">
+                                  <span
+                                    className="color-dot"
+                                    style={{ backgroundColor: mDef.seriesColor }}
+                                  />
+                                  {mDef.shortLabel}
+                                </span>
+                                <span className="mono">
+                                  <strong>{formatMetricValue(mKey, rawScrub, units)}</strong>
+                                  {showLatestOverlay &&
+                                    series.hasDistinctLatest &&
+                                    deltaLatest !== null && (
                                       <span
-                                        style={{
-                                          marginLeft: 6,
-                                          fontWeight: 600,
-                                        }}
+                                        style={{ marginLeft: 5, fontSize: "0.72rem" }}
                                         className={
                                           deltaLatest > 0.05
                                             ? "delta-pos"
@@ -484,29 +664,189 @@ export function MetricChartCard({
                                               : ""
                                         }
                                       >
-                                        ({formatMetricDelta(metricKey, deltaLatest, units, false)})
+                                        ({formatMetricDelta(mKey, deltaLatest, units, false)})
                                       </span>
                                     )}
+                                  {showActualOverlay &&
+                                    rawActual !== null &&
+                                    rawActual !== undefined && (
+                                      <span
+                                        style={{
+                                          marginLeft: 6,
+                                          fontSize: "0.7rem",
+                                          color: "var(--text-muted)",
+                                        }}
+                                      >
+                                        Act {formatMetricValue(mKey, rawActual, units, false)}
+                                      </span>
+                                    )}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div
+                            key={mKey}
+                            className={
+                              isMultiMetric && mIdx > 0
+                                ? "drift-tooltip-section"
+                                : undefined
+                            }
+                          >
+                            {isMultiMetric && (
+                              <div className="drift-tooltip-metric-head">
+                                {!isMultiProvider && (
+                                  <span
+                                    className="color-dot"
+                                    style={{
+                                      backgroundColor: mDef.seriesColor,
+                                    }}
+                                  />
+                                )}
+                                <span>{mDef.shortLabel}</span>
+                              </div>
+                            )}
+
+                            {showActualOverlay &&
+                              rawActual !== null &&
+                              rawActual !== undefined && (
+                                <div className="drift-tooltip-row">
+                                  <span className="drift-tooltip-name">
+                                    <span
+                                      className="color-dot"
+                                      style={{
+                                        backgroundColor: "var(--actual-line)",
+                                      }}
+                                    />
+                                    Observed Actual
                                   </span>
+                                  <strong className="mono">
+                                    {formatMetricValue(mKey, rawActual, units)}
+                                  </strong>
                                 </div>
                               )}
 
-                            {pinnedLeadDays !== null &&
-                              rawPinned !== null &&
-                              rawPinned !== undefined &&
-                              series.providerId === primaryBundle?.providerId && (
+                            {metricSeries.map((series) => {
+                              const rawScrub = row[series.rawScrubKey] as
+                                | number
+                                | null
+                                | undefined;
+                              const rawLatest = row[series.rawLatestKey] as
+                                | number
+                                | null
+                                | undefined;
+                              const rawPinned = row[series.rawPinnedKey] as
+                                | number
+                                | null
+                                | undefined;
+
+                              const deltaLatest =
+                                typeof rawScrub === "number" &&
+                                typeof rawLatest === "number"
+                                  ? rawLatest - rawScrub
+                                  : null;
+
+                              return (
                                 <div
-                                  className="drift-tooltip-row"
-                                  style={{ paddingLeft: 14, opacity: 0.85 }}
+                                  key={series.id}
+                                  style={{ marginTop: 2 }}
                                 >
-                                  <span className="drift-tooltip-name">
-                                    Pinned Run
-                                  </span>
-                                  <span className="mono">
-                                    {formatMetricValue(metricKey, rawPinned, units)}
-                                  </span>
+                                  <div className="drift-tooltip-row">
+                                    <span className="drift-tooltip-name">
+                                      <span
+                                        className="color-dot"
+                                        style={{
+                                          backgroundColor: series.color,
+                                        }}
+                                      />
+                                      {series.providerShortName} (Scrubbed)
+                                    </span>
+                                    <strong className="mono">
+                                      {formatMetricValue(
+                                        mKey,
+                                        rawScrub,
+                                        units
+                                      )}
+                                    </strong>
+                                  </div>
+
+                                  {showLatestOverlay &&
+                                    series.hasDistinctLatest &&
+                                    rawLatest !== null &&
+                                    rawLatest !== undefined && (
+                                      <div
+                                        className="drift-tooltip-row"
+                                        style={{
+                                          paddingLeft: 14,
+                                          opacity: 0.85,
+                                        }}
+                                      >
+                                        <span className="drift-tooltip-name">
+                                          Latest Ref
+                                        </span>
+                                        <span className="mono">
+                                          {formatMetricValue(
+                                            mKey,
+                                            rawLatest,
+                                            units
+                                          )}
+                                          {deltaLatest !== null && (
+                                            <span
+                                              style={{
+                                                marginLeft: 6,
+                                                fontWeight: 600,
+                                              }}
+                                              className={
+                                                deltaLatest > 0.05
+                                                  ? "delta-pos"
+                                                  : deltaLatest < -0.05
+                                                    ? "delta-neg"
+                                                    : ""
+                                              }
+                                            >
+                                              (
+                                              {formatMetricDelta(
+                                                mKey,
+                                                deltaLatest,
+                                                units,
+                                                false
+                                              )}
+                                              )
+                                            </span>
+                                          )}
+                                        </span>
+                                      </div>
+                                    )}
+
+                                  {pinnedLeadDays !== null &&
+                                    rawPinned !== null &&
+                                    rawPinned !== undefined &&
+                                    series.providerId ===
+                                      primaryBundle?.providerId && (
+                                      <div
+                                        className="drift-tooltip-row"
+                                        style={{
+                                          paddingLeft: 14,
+                                          opacity: 0.85,
+                                        }}
+                                      >
+                                        <span className="drift-tooltip-name">
+                                          Pinned Run
+                                        </span>
+                                        <span className="mono">
+                                          {formatMetricValue(
+                                            mKey,
+                                            rawPinned,
+                                            units
+                                          )}
+                                        </span>
+                                      </div>
+                                    )}
                                 </div>
-                              )}
+                              );
+                            })}
                           </div>
                         );
                       })}
@@ -515,14 +855,33 @@ export function MetricChartCard({
                 }}
               />
 
-              {nowReferenceLabel && (
+              {/* Secondary Real Today marker when viewing an earlier forecast day in As-Of mode */}
+              {realNowReferenceLabel && (
                 <ReferenceLine
-                  x={nowReferenceLabel}
+                  x={realNowReferenceLabel}
+                  stroke="var(--text-muted)"
+                  strokeDasharray="2 4"
+                  strokeWidth={1.2}
+                  strokeOpacity={0.75}
+                  label={{
+                    value: "Real Now",
+                    position: "insideTopLeft",
+                    fill: "var(--text-muted)",
+                    fontSize: 9.5,
+                    fontWeight: 600,
+                  }}
+                />
+              )}
+
+              {/* Primary Cursor Line (Fixed Now or Visually-Fixed As-Of Day) */}
+              {cursorReferenceLabel && (
+                <ReferenceLine
+                  x={cursorReferenceLabel}
                   stroke="var(--now-line)"
                   strokeDasharray="4 3"
-                  strokeWidth={1.5}
+                  strokeWidth={1.6}
                   label={{
-                    value: "Now",
+                    value: cursorLabelText,
                     position: "insideTopRight",
                     fill: "var(--now-line)",
                     fontSize: 10,
@@ -532,14 +891,14 @@ export function MetricChartCard({
               )}
 
               {/* Faint spaghetti fan of all runs for primary provider */}
-              {fanSeriesKeys.map((fanKey) => (
+              {fanSeriesMeta.map((fan) => (
                 <Line
-                  key={fanKey}
+                  key={fan.key}
                   type="monotone"
-                  dataKey={fanKey}
-                  stroke={primaryBundle?.color ?? "#64748b"}
-                  strokeOpacity={0.18}
-                  strokeWidth={1.2}
+                  dataKey={fan.key}
+                  stroke={fan.color}
+                  strokeOpacity={isMultiMetric ? 0.13 : 0.18}
+                  strokeWidth={1.1}
                   dot={false}
                   activeDot={false}
                   connectNulls
@@ -549,19 +908,21 @@ export function MetricChartCard({
 
               {/* Latest reference overlay (dashed) */}
               {showLatestOverlay &&
-                activeSeriesMeta.map((series) =>
+                seriesMeta.map((series) =>
                   series.hasDistinctLatest ? (
                     <Line
-                      key={`latest-${series.providerId}`}
+                      key={`latest-${series.id}`}
                       type="monotone"
-                      dataKey={`latest_${series.providerId}`}
+                      dataKey={series.latestKey}
                       stroke={
-                        activeSeriesMeta.length === 1
+                        !isMultiMetric && !isMultiProvider
                           ? "var(--latest-line)"
                           : series.color
                       }
-                      strokeOpacity={activeSeriesMeta.length === 1 ? 0.9 : 0.45}
-                      strokeWidth={1.8}
+                      strokeOpacity={
+                        !isMultiMetric && !isMultiProvider ? 0.9 : 0.5
+                      }
+                      strokeWidth={1.7}
                       strokeDasharray="5 4"
                       dot={false}
                       connectNulls
@@ -570,47 +931,54 @@ export function MetricChartCard({
                   ) : null
                 )}
 
-              {/* Pinned comparison run (dotted amber) */}
-              {pinnedLeadDays !== null && primaryBundle && (
-                <Line
-                  type="monotone"
-                  dataKey={`pinned_${primaryBundle.providerId}`}
-                  stroke="var(--pinned-line)"
-                  strokeWidth={2}
-                  strokeDasharray="2 3"
-                  dot={false}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-              )}
+              {/* Pinned comparison run (dotted) */}
+              {pinnedLeadDays !== null &&
+                primaryBundle &&
+                seriesMeta
+                  .filter((s) => s.providerId === primaryBundle.providerId)
+                  .map((series) => (
+                    <Line
+                      key={`pinned-${series.id}`}
+                      type="monotone"
+                      dataKey={series.pinnedKey}
+                      stroke={
+                        isMultiMetric ? series.color : "var(--pinned-line)"
+                      }
+                      strokeOpacity={0.82}
+                      strokeWidth={1.9}
+                      strokeDasharray="2 3"
+                      dot={false}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                  ))}
 
-              {/* Active scrubbed forecast series per source */}
-              {activeSeriesMeta.map((series) => {
-                const dataKey = `scrub_${series.providerId}`;
-                if (isBarMetric && activeSeriesMeta.length === 1) {
+              {/* Active scrubbed forecast series */}
+              {seriesMeta.map((series) => {
+                if (isBarGroup && !isMultiProvider) {
                   return (
                     <Bar
-                      key={dataKey}
-                      dataKey={dataKey}
+                      key={series.scrubKey}
+                      dataKey={series.scrubKey}
                       fill={series.color}
                       fillOpacity={0.78}
                       radius={[3, 3, 0, 0]}
-                      maxBarSize={24}
+                      maxBarSize={isMultiMetric ? 16 : 24}
                       isAnimationActive={false}
                     />
                   );
                 }
-                if (isAreaMetric && activeSeriesMeta.length === 1) {
+                if (isAreaGroup && !isMultiProvider) {
                   return (
                     <Area
-                      key={dataKey}
+                      key={series.scrubKey}
                       type="monotone"
-                      dataKey={dataKey}
+                      dataKey={series.scrubKey}
                       stroke={series.color}
-                      strokeWidth={2.4}
+                      strokeWidth={2.2}
                       fill={series.color}
-                      fillOpacity={0.14}
-                      dot={granularity === "daily" ? { r: 2.5 } : false}
+                      fillOpacity={isMultiMetric ? 0.08 : 0.14}
+                      dot={granularity === "daily" ? { r: 2.3 } : false}
                       connectNulls
                       isAnimationActive={false}
                     />
@@ -618,12 +986,17 @@ export function MetricChartCard({
                 }
                 return (
                   <Line
-                    key={dataKey}
+                    key={series.scrubKey}
                     type="monotone"
-                    dataKey={dataKey}
+                    dataKey={series.scrubKey}
                     stroke={series.color}
-                    strokeWidth={2.5}
-                    dot={granularity === "daily" ? { r: 2.8, strokeWidth: 1 } : false}
+                    strokeWidth={2.4}
+                    strokeDasharray={series.dashPattern}
+                    dot={
+                      granularity === "daily"
+                        ? { r: 2.6, strokeWidth: 1 }
+                        : false
+                    }
                     activeDot={{ r: 5 }}
                     connectNulls
                     isAnimationActive={false}
@@ -631,32 +1004,88 @@ export function MetricChartCard({
                 );
               })}
 
-              {/* Observed actuals overlay (solid high-contrast line in past zone) */}
-              {showActualOverlay && (
-                <Line
-                  type="monotone"
-                  dataKey="actual"
-                  stroke="var(--actual-line)"
-                  strokeWidth={2.2}
-                  dot={granularity === "daily" ? { r: 3.2, fill: "var(--actual-line)" } : false}
-                  activeDot={{ r: 5 }}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-              )}
+              {/* Observed actuals overlay */}
+              {showActualOverlay &&
+                group.metrics.map((mKey) => {
+                  const mColor = METRIC_DEFINITIONS[mKey].seriesColor;
+                  const actualKey = `actual__${mKey}`;
+                  if (!isMultiMetric) {
+                    return (
+                      <Line
+                        key={actualKey}
+                        type="monotone"
+                        dataKey={actualKey}
+                        stroke="var(--actual-line)"
+                        strokeWidth={2.2}
+                        dot={
+                          granularity === "daily"
+                            ? { r: 3.2, fill: "var(--actual-line)" }
+                            : false
+                        }
+                        activeDot={{ r: 5 }}
+                        connectNulls
+                        isAnimationActive={false}
+                      />
+                    );
+                  }
+                  return (
+                    <Fragment key={actualKey}>
+                      <Line
+                        type="monotone"
+                        dataKey={actualKey}
+                        stroke={mColor}
+                        strokeOpacity={0.32}
+                        strokeWidth={5.2}
+                        dot={false}
+                        activeDot={false}
+                        connectNulls
+                        isAnimationActive={false}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey={actualKey}
+                        stroke="var(--actual-line)"
+                        strokeWidth={1.6}
+                        dot={
+                          granularity === "daily"
+                            ? {
+                                r: 3,
+                                fill: mColor,
+                                stroke: "var(--actual-line)",
+                                strokeWidth: 1.4,
+                              }
+                            : false
+                        }
+                        activeDot={{ r: 5 }}
+                        connectNulls
+                        isAnimationActive={false}
+                      />
+                    </Fragment>
+                  );
+                })}
             </ComposedChart>
           </ResponsiveContainer>
         </div>
       )}
 
       <div className="chart-legend">
-        {activeSeriesMeta.map((s) => (
-          <span key={s.providerId} className="legend-item">
+        {seriesMeta.map((s) => (
+          <span key={s.id} className="legend-item">
             <span
               className="legend-swatch"
-              style={{ backgroundColor: s.color }}
+              style={{
+                backgroundColor: s.dashPattern ? "transparent" : s.color,
+                borderTop: s.dashPattern
+                  ? `2px dashed ${s.color}`
+                  : undefined,
+                height: s.dashPattern ? 0 : 3,
+              }}
             />
-            {s.shortName} ({s.scrubLabel})
+            {isMultiMetric
+              ? isMultiProvider
+                ? `${s.providerShortName} · ${s.metricShortLabel}`
+                : `${s.metricShortLabel} (${s.scrubLabel})`
+              : `${s.providerShortName} (${s.scrubLabel})`}
           </span>
         ))}
         {showLatestOverlay && (

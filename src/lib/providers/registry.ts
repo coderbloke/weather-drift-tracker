@@ -65,9 +65,9 @@ export async function fetchUnifiedForecast(
   ensureBackgroundPollerStarted();
 
   const snapshotStore = req.snapshotStore ?? getSqliteSnapshotStore();
-  const pastDays = req.pastDays ?? 4;
-  const forecastDays = req.forecastDays ?? 10;
-  const hourlyDayOffset = Math.max(-2, Math.min(5, req.hourlyDayOffset ?? 0));
+  const pastDays = Math.max(0, Math.min(30, Math.trunc(req.pastDays ?? 12)));
+  const forecastDays = Math.max(1, Math.min(16, Math.trunc(req.forecastDays ?? 11)));
+  const hourlyDayOffset = Math.max(-7, Math.min(10, req.hourlyDayOffset ?? 0));
 
   const uniqueProviderIds: ProviderId[] =
     req.providerIds.length > 0
@@ -127,11 +127,7 @@ export async function fetchUnifiedForecast(
     }
   }
 
-  let timelineTimes = Array.from(timeSet).sort((a, b) => a.localeCompare(b));
-  // Keep daily view focused on 14-day span (pastDays + forecastDays)
-  if (req.granularity === "daily" && timelineTimes.length > pastDays + forecastDays) {
-    timelineTimes = timelineTimes.slice(0, pastDays + forecastDays);
-  }
+  const timelineTimes = Array.from(timeSet).sort((a, b) => a.localeCompare(b));
 
   const tracked = snapshotStore.isTracked(enrichedLocation.id);
 
@@ -146,5 +142,7 @@ export async function fetchUnifiedForecast(
     providers: bundles,
     tracked,
     hourlyDayOffset,
+    pastDays,
+    forecastDays,
   };
 }

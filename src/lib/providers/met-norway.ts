@@ -8,7 +8,7 @@ import type {
   WeatherDataPoint,
 } from "@/lib/domain/types";
 import type { SnapshotStore } from "@/lib/storage/types";
-import { aggregateHourlyToDaily, sliceHourlyWindow } from "./aggregate";
+import { aggregateHourlyToDaily, sliceHourlyRange } from "./aggregate";
 import type { ProviderFetchParams, WeatherProvider } from "./types";
 
 const MET_NORWAY_ENDPOINT =
@@ -311,10 +311,11 @@ export const metNorwayProvider: WeatherProvider = {
           sourceKind: isLatest ? "live" : "sqlite_snapshot",
           points:
             params.granularity === "hourly"
-              ? sliceHourlyWindow(
+              ? sliceHourlyRange(
                   run.points,
                   params.nowLocalIso,
-                  params.hourlyDayOffset
+                  params.pastDays,
+                  params.forecastDays
                 )
               : run.points,
         };

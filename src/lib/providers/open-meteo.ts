@@ -9,7 +9,7 @@ import type {
   ProviderMetadata,
   WeatherDataPoint,
 } from "@/lib/domain/types";
-import { aggregateHourlyToDaily, sliceHourlyWindow } from "./aggregate";
+import { aggregateHourlyToDaily, sliceHourlyRange } from "./aggregate";
 import type { ProviderFetchParams, WeatherProvider } from "./types";
 
 const PREVIOUS_RUNS_ENDPOINT = "https://previous-runs-api.open-meteo.com/v1/forecast";
@@ -360,10 +360,12 @@ export async function fetchOpenMeteoObserved(
     };
   }
 
-  const sliced = sliceHourlyWindow(
+  void hourlyDayOffset;
+  const sliced = sliceHourlyRange(
     pastHourly,
     payload.nowLocalIso,
-    hourlyDayOffset
+    pastDays,
+    forecastDays
   );
   return {
     timezone: payload.timezone,
@@ -409,10 +411,11 @@ export function createOpenMeteoProvider(
           points:
             params.granularity === "daily"
               ? aggregateHourlyToDaily(run.points)
-              : sliceHourlyWindow(
+              : sliceHourlyRange(
                   run.points,
                   params.nowLocalIso,
-                  params.hourlyDayOffset
+                  params.pastDays,
+                  params.forecastDays
                 ),
         }));
 
