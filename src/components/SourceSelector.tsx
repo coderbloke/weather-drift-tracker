@@ -13,6 +13,7 @@ import type {
   ProviderId,
   ProviderMetadata,
 } from "@/lib/domain/types";
+import { useI18n } from "@/lib/i18n/I18nProvider";
 
 interface SourceSelectorProps {
   availableProviders: ProviderMetadata[];
@@ -35,6 +36,7 @@ export function SourceSelector({
   onToggleCompareMode,
   onSelectProvider,
 }: SourceSelectorProps) {
+  const { t } = useI18n();
   const bundleById = new Map(bundles.map((b) => [b.providerId, b]));
   const selectedMeta = availableProviders.filter((p) =>
     selectedProviders.includes(p.providerId)
@@ -47,7 +49,7 @@ export function SourceSelector({
     <section
       className="control-panel"
       id="sources-settings-panel"
-      aria-label="Forecast sources and models"
+      aria-label={t.sourcesPanel.aria}
     >
       <div className="panel-header">
         <button
@@ -59,7 +61,7 @@ export function SourceSelector({
         >
           <span className="panel-label">
             <Layers size={14} />
-            Weather Models &amp; Data Sources
+            {t.sourcesPanel.title}
           </span>
           <span className="panel-summary-pill">
             {selectedMeta.map((p) => (
@@ -72,7 +74,11 @@ export function SourceSelector({
               </span>
             ))}
             <span className="mono" style={{ opacity: 0.7 }}>
-              ({compareMode ? "Compare" : "Single"})
+              (
+              {compareMode
+                ? t.sourcesPanel.compareModeShort
+                : t.sourcesPanel.singleModeShort}
+              )
             </span>
           </span>
           {open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
@@ -82,7 +88,7 @@ export function SourceSelector({
           <div
             className="segmented"
             role="group"
-            aria-label="Source selection mode"
+            aria-label={t.sourcesPanel.modeAria}
           >
             <button
               id="source-mode-single"
@@ -91,7 +97,7 @@ export function SourceSelector({
               onClick={() => onToggleCompareMode(false)}
             >
               <CircleDot size={13} />
-              Single View
+              {t.sourcesPanel.singleView}
             </button>
             <button
               id="source-mode-compare"
@@ -100,7 +106,7 @@ export function SourceSelector({
               onClick={() => onToggleCompareMode(true)}
             >
               <CheckSquare size={13} />
-              Compare Multiple
+              {t.sourcesPanel.compareMultiple}
             </button>
           </div>
         )}
@@ -116,15 +122,15 @@ export function SourceSelector({
               const bundle = bundleById.get(provider.providerId);
 
               let tag = provider.supportsInstantHistory
-                ? "Instant D-7"
-                : "SQLite Poller";
+                ? t.sourcesPanel.instantTag
+                : t.sourcesPanel.sqlitePollerTag;
               if (provider.isSkeleton) {
-                tag = "Skeleton Demo";
+                tag = t.sourcesPanel.skeletonDemoTag;
               } else if (bundle && bundle.runs.length > 0) {
                 tag =
                   provider.providerId === "met_norway"
-                    ? `${bundle.runs.length} snap${bundle.runs.length === 1 ? "" : "s"}`
-                    : `${bundle.runs.length} runs`;
+                    ? t.sourcesPanel.snapsCount(bundle.runs.length)
+                    : t.sourcesPanel.runsCount(bundle.runs.length);
               }
 
               return (
@@ -134,7 +140,10 @@ export function SourceSelector({
                   type="button"
                   className={`source-chip ${isSelected ? "selected" : ""}`}
                   onClick={() => onSelectProvider(provider.providerId)}
-                  title={provider.description}
+                  title={
+                    t.sourcesPanel.descriptions[provider.providerId] ??
+                    provider.description
+                  }
                   aria-pressed={isSelected}
                 >
                   <span

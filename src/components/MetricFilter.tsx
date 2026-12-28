@@ -11,7 +11,6 @@ import {
 import {
   getMetricsForGranularity,
   getMetricUnit,
-  METRIC_CATEGORY_LABELS,
   METRIC_PRESETS,
 } from "@/lib/domain/metrics";
 import type {
@@ -21,6 +20,7 @@ import type {
   ProviderBundle,
   UnitSystem,
 } from "@/lib/domain/types";
+import { useI18n } from "@/lib/i18n/I18nProvider";
 
 interface MetricFilterProps {
   granularity: Granularity;
@@ -61,6 +61,7 @@ export function MetricFilter({
   onToggleLayout,
   onToggleCombineSameMeasurement,
 }: MetricFilterProps) {
+  const { t } = useI18n();
   const [showGroupedPicker, setShowGroupedPicker] = useState(false);
   const [filterText, setFilterText] = useState("");
 
@@ -82,27 +83,31 @@ export function MetricFilter({
   const filteredDefs = useMemo(() => {
     const q = filterText.trim().toLowerCase();
     if (!q) return availableDefs;
-    return availableDefs.filter(
-      (def) =>
-        def.label.toLowerCase().includes(q) ||
-        def.shortLabel.toLowerCase().includes(q) ||
-        def.category.toLowerCase().includes(q)
-    );
-  }, [availableDefs, filterText]);
+    return availableDefs.filter((def) => {
+      const loc = t.metrics[def.key];
+      const catLabel = t.metricsPanel.categories[def.category];
+      return (
+        loc.label.toLowerCase().includes(q) ||
+        loc.shortLabel.toLowerCase().includes(q) ||
+        catLabel.toLowerCase().includes(q) ||
+        def.label.toLowerCase().includes(q)
+      );
+    });
+  }, [availableDefs, filterText, t]);
 
   const grouped = useMemo(() => {
     return CATEGORY_ORDER.map((cat) => ({
       category: cat,
-      label: METRIC_CATEGORY_LABELS[cat],
+      label: t.metricsPanel.categories[cat],
       items: filteredDefs.filter((d) => d.category === cat),
     })).filter((g) => g.items.length > 0);
-  }, [filteredDefs]);
+  }, [filteredDefs, t]);
 
   return (
     <section
       className="control-panel"
       id="metrics-settings-panel"
-      aria-label="Quantitative metric filters"
+      aria-label={t.metricsPanel.aria}
     >
       <div className="panel-header">
         <button
@@ -114,11 +119,10 @@ export function MetricFilter({
         >
           <span className="panel-label">
             <SlidersHorizontal size={14} />
-            Quantitative Metrics ({activeMetrics.length}/{availableDefs.length})
+            {t.metricsPanel.title(activeMetrics.length, availableDefs.length)}
           </span>
           <span className="panel-summary-pill mono">
-            {chartCount} chart{chartCount === 1 ? "" : "s"} ·{" "}
-            {combineSameMeasurement ? "Shared units combined" : "Separate charts"}
+            {t.metricsPanel.summary(chartCount, combineSameMeasurement)}
           </span>
           {open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
         </button>
@@ -129,14 +133,16 @@ export function MetricFilter({
             type="button"
             className={`btn btn-sm ${combineSameMeasurement ? "btn-active" : ""}`}
             onClick={onToggleCombineSameMeasurement}
-            title="Combine metrics with the same measurement unit (e.g. High/Low/Feels-Like Temp) onto one chart"
+            title={t.metricsPanel.combineTitle}
           >
             {combineSameMeasurement ? (
               <Combine size={13} />
             ) : (
               <SplitSquareVertical size={13} />
             )}
-            {combineSameMeasurement ? "Same Units Combined" : "Split Charts"}
+            {combineSameMeasurement
+              ? t.metricsPanel.sameUnitsCombined
+              : t.metricsPanel.splitCharts}
           </button>
 
           <button
@@ -144,9 +150,11 @@ export function MetricFilter({
             type="button"
             className="btn btn-sm"
             onClick={onToggleLayout}
-            title="Switch between 1-column wide charts and 2-column grid"
+            title={t.metricsPanel.layoutTitle}
           >
-            {twoColumnLayout ? "1-Col Wide" : "2-Col Grid"}
+            {twoColumnLayout
+              ? t.metricsPanel.oneColWide
+              : t.metricsPanel.twoColGrid}
           </button>
         </div>
       </div>
@@ -163,7 +171,7 @@ export function MetricFilter({
                   className="btn btn-sm"
                   onClick={() => onSelectMetrics(preset.metrics[granularity])}
                 >
-                  {preset.label}
+                  {t.metricsPanel.presets[preset.id] ?? preset.label}
                 </button>
               ))}
               <button
@@ -180,7 +188,7 @@ export function MetricFilter({
                   )
                 }
               >
-                All Supported
+                {t.metricsPanel.allSupported}
               </button>
             </div>
 
@@ -195,13 +203,16 @@ export function MetricFilter({
               ) : (
                 <ChevronDown size={14} />
               )}
-              {showGroupedPicker ? "Compact Chips" : "Group by Category"}
+              {showGroupedPicker
+                ? t.metricsPanel.compactChips
+                : t.metricsPanel.groupByCategory}
             </button>
           </div>
 
           {!showGroupedPicker && (
             <div className="chip-row">
               {availableDefs.map((def) => {
+                const loc = t.metrics[def.key];
                 const selected = activeMetrics.includes(def.key);
                 const unsupported =
                   supportedSet.size > 0 && !supportedSet.has(def.key);
@@ -216,8 +227,8 @@ export function MetricFilter({
                     onClick={() => onToggleMetric(def.key)}
                     title={
                       unsupported
-                        ? `${def.description} (Not provided by currently active sources)`
-                        : def.description
+                        ? `${loc.description} (${t.metricsPanel.unsupportedHint})`
+                        : loc.description
                     }
                     aria-pressed={selected}
                   >
@@ -228,7 +239,7 @@ export function MetricFilter({
                         opacity: selected ? 1 : 0.35,
                       }}
                     />
-                    <span>{def.shortLabel}</span>
+                    <span>{loc.shortLabel}</span>
                     <span
                       className="mono"
                       style={{ opacity: 0.72, fontSize: "0.7rem" }}
@@ -243,17 +254,24 @@ export function MetricFilter({
 
           {showGroupedPicker && (
             <>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  flexWrap: "wrap",
+                }}
+              >
                 <input
                   id="metric-search-input"
                   type="text"
                   className="metric-search"
-                  placeholder="Filter metrics..."
+                  placeholder={t.metricsPanel.filterPlaceholder}
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
                 />
                 <span className="search-option-sub">
-                  Metrics with matching units automatically share one chart when &ldquo;Same Units Combined&rdquo; is active.
+                  {t.metricsPanel.pickerHint}
                 </span>
               </div>
 
@@ -263,6 +281,7 @@ export function MetricFilter({
                     <div className="metric-group-title">{group.label}</div>
                     <div className="chip-row">
                       {group.items.map((def) => {
+                        const loc = t.metrics[def.key];
                         const selected = activeMetrics.includes(def.key);
                         const unsupported =
                           supportedSet.size > 0 && !supportedSet.has(def.key);
@@ -275,7 +294,7 @@ export function MetricFilter({
                               unsupported ? "unsupported" : ""
                             }`}
                             onClick={() => onToggleMetric(def.key)}
-                            title={def.description}
+                            title={loc.description}
                             aria-pressed={selected}
                           >
                             <span
@@ -285,7 +304,7 @@ export function MetricFilter({
                                 opacity: selected ? 1 : 0.35,
                               }}
                             />
-                            <span>{def.label}</span>
+                            <span>{loc.label}</span>
                             <span
                               className="mono"
                               style={{ opacity: 0.72, fontSize: "0.7rem" }}

@@ -3,6 +3,7 @@ import type {
   LocationPoint,
   ProviderBundle,
   ProviderMetadata,
+  RulerStep,
 } from "@/lib/domain/types";
 import type { SnapshotStore } from "@/lib/storage/types";
 
@@ -17,6 +18,10 @@ export interface ProviderFetchParams {
   hourlyDayOffset: number;
   /** Canonical local current hour ("YYYY-MM-DDTHH:00") shared across all providers for aligned slicing. */
   nowLocalIso: string;
+  /** Desired ruler lookback span in hours (e.g. 24..720). */
+  rulerSpanHours?: number;
+  /** Desired ruler step increment ("1h" | "3h" | "6h" | "12h" | "1d"). */
+  rulerStep?: RulerStep;
   snapshotStore: SnapshotStore;
 }
 

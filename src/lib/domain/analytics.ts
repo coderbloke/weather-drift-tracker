@@ -36,6 +36,37 @@ export function selectClosestRun(
 }
 
 /**
+ * Selects the most recent run that had already been issued as of `targetLeadDays`
+ * (i.e., smallest `run.leadDays >= targetLeadDays`). Falls back to the oldest
+ * available run if `targetLeadDays` is older than all runs.
+ */
+export function selectRunAsOf(
+  runs: ForecastRun[],
+  targetLeadDays: number
+): ForecastRun | null {
+  if (runs.length === 0) return null;
+  if (targetLeadDays <= 0.001) {
+    return selectClosestRun(runs, 0);
+  }
+  const EPS = 0.005; // ~7 minutes tolerance
+  let bestOlder: ForecastRun | null = null;
+  let oldest: ForecastRun = runs[0];
+
+  for (const run of runs) {
+    if (run.leadDays > oldest.leadDays) {
+      oldest = run;
+    }
+    if (run.leadDays >= targetLeadDays - EPS) {
+      if (!bestOlder || run.leadDays < bestOlder.leadDays) {
+        bestOlder = run;
+      }
+    }
+  }
+
+  return bestOlder ?? oldest;
+}
+
+/**
  * Returns the latest (smallest leadDays) run for a provider.
  */
 export function selectLatestRun(runs: ForecastRun[]): ForecastRun | null {

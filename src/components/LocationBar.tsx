@@ -9,6 +9,7 @@ import {
   Clock,
   Compass,
   Database,
+  Globe,
   Link2,
   MapPin,
   Moon,
@@ -22,7 +23,14 @@ import {
   PRESET_LOCATIONS,
 } from "@/lib/domain/locations";
 import { formatTimelineSummary } from "@/lib/domain/timeline";
-import type { Granularity, LocationPoint, UnitSystem } from "@/lib/domain/types";
+import type {
+  Granularity,
+  LocationPoint,
+  RulerStep,
+  UnitSystem,
+} from "@/lib/domain/types";
+import { SUPPORTED_LOCALES } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/I18nProvider";
 
 interface LocationBarProps {
   location: LocationPoint;
@@ -30,6 +38,8 @@ interface LocationBarProps {
   granularity: Granularity;
   beforeCursor: number;
   afterCursor: number;
+  rulerSpan: number;
+  rulerStep: RulerStep;
   units: UnitSystem;
   theme: "light" | "dark";
   tracked: boolean;
@@ -55,6 +65,8 @@ export function LocationBar({
   granularity,
   beforeCursor,
   afterCursor,
+  rulerSpan,
+  rulerStep,
   units,
   theme,
   tracked,
@@ -73,6 +85,7 @@ export function LocationBar({
   onCopyShareLink,
   shareCopied,
 }: LocationBarProps) {
+  const { locale, setLocale, t } = useI18n();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<LocationPoint[]>(PRESET_LOCATIONS);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -138,7 +151,7 @@ export function LocationBar({
         const lon = Number(pos.coords.longitude.toFixed(4));
         onSelectLocation({
           id: `${lat.toFixed(3)},${lon.toFixed(3)}`,
-          name: "My Location",
+          name: t.header.myLocation,
           latitude: lat,
           longitude: lon,
         });
@@ -154,8 +167,16 @@ export function LocationBar({
   const timelineSummary = formatTimelineSummary(
     granularity,
     beforeCursor,
-    afterCursor
+    afterCursor,
+    {
+      days: t.timeline.days,
+      hours: t.timeline.hours,
+      dayShort: t.timeline.dayShort,
+      hourShort: t.timeline.hourShort,
+    }
   );
+  const spanUnit =
+    granularity === "daily" ? t.timeline.dayShort : t.timeline.hourShort;
 
   return (
     <header className="top-header compact-header">
@@ -164,7 +185,7 @@ export function LocationBar({
           <div className="brand-mark" aria-hidden="true">
             <Compass size={17} />
           </div>
-          <h1 className="brand-title">Weather Drift Tracker</h1>
+          <h1 className="brand-title">{t.app.title}</h1>
 
           <button
             id="toggle-location-panel"
@@ -172,7 +193,7 @@ export function LocationBar({
             className={`btn btn-sm ${locationOpen ? "btn-active" : ""}`}
             onClick={onToggleLocationOpen}
             aria-expanded={locationOpen}
-            title="Open or collapse location search, favorites, and SQLite tracking"
+            title={t.header.locationToggleTitle}
           >
             <MapPin size={13} color="var(--accent-primary)" />
             <span id="active-location-display">{location.name}</span>
@@ -190,20 +211,56 @@ export function LocationBar({
             className={`btn btn-sm mono ${timelineOpen ? "btn-active" : ""}`}
             onClick={onToggleTimelineOpen}
             aria-expanded={timelineOpen}
-            title="Configure timeline timebase (days/hours), duration before/after cursor, and ruler mode"
+            title={t.header.timelineToggleTitle}
           >
             {granularity === "daily" ? (
               <Calendar size={13} />
             ) : (
               <Clock size={13} />
             )}
-            <span>{timelineSummary}</span>
+            <span>
+              {timelineSummary} · {rulerSpan}
+              {spanUnit}/{t.timeline.rulerStepLabels[rulerStep]}
+            </span>
             {timelineOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
           </button>
         </div>
 
         <div className="header-actions">
-          <div className="segmented" role="group" aria-label="Measurement units">
+          <div
+            className="segmented"
+            role="group"
+            aria-label={t.header.languageAria}
+            title={t.header.languageAria}
+          >
+            <Globe
+              size={12}
+              style={{
+                margin: "0 4px 0 6px",
+                color: "var(--text-muted)",
+                alignSelf: "center",
+              }}
+              aria-hidden="true"
+            />
+            {SUPPORTED_LOCALES.map((opt) => (
+              <button
+                key={opt.code}
+                id={`lang-switch-${opt.code}`}
+                type="button"
+                className={`segmented-btn mono ${locale === opt.code ? "active" : ""}`}
+                onClick={() => setLocale(opt.code)}
+                title={opt.nativeName}
+              >
+                {opt.shortLabel}
+              </button>
+            ))}
+          </div>
+
+          <div
+            className="segmented"
+            role="group"
+            aria-label={t.header.unitsAria}
+          >
             <button
               id="units-metric"
               type="button"
@@ -227,10 +284,12 @@ export function LocationBar({
             type="button"
             className="btn btn-sm"
             onClick={onCopyShareLink}
-            title="Copy shareable URL with current location, timeline, sources, metrics, and scrubber position"
+            title={t.header.shareTitle}
           >
             {shareCopied ? <Check size={13} /> : <Link2 size={13} />}
-            <span className="hide-sm">{shareCopied ? "Copied" : "Share"}</span>
+            <span className="hide-sm">
+              {shareCopied ? t.header.copied : t.header.share}
+            </span>
           </button>
 
           <button
@@ -238,10 +297,10 @@ export function LocationBar({
             type="button"
             className="btn btn-sm"
             onClick={onOpenSnapshots}
-            title="Inspect SQLite snapshot poller & custom DB connector"
+            title={t.header.snapshotsTitle}
           >
             <Database size={13} />
-            <span className="hide-sm">Snapshots</span>
+            <span className="hide-sm">{t.header.snapshots}</span>
           </button>
 
           <button
@@ -249,8 +308,8 @@ export function LocationBar({
             type="button"
             className="btn btn-sm btn-icon"
             onClick={onToggleTheme}
-            aria-label="Toggle dark and light theme"
-            title="Toggle light/dark theme"
+            aria-label={t.header.themeAria}
+            title={t.header.themeTitle}
           >
             {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
           </button>
@@ -267,7 +326,7 @@ export function LocationBar({
                   id="location-search-input"
                   type="text"
                   className="search-input"
-                  placeholder="Search city or coordinates (e.g. Budapest, Oslo, Zurich)..."
+                  placeholder={t.header.searchPlaceholder}
                   value={query}
                   onFocus={() => setDropdownOpen(true)}
                   onChange={(e) => {
@@ -281,10 +340,10 @@ export function LocationBar({
                   className="btn btn-sm"
                   onClick={handleGeolocate}
                   disabled={geoLoading}
-                  title="Use browser location"
+                  title={t.header.nearMeTitle}
                 >
                   <MapPin size={13} />
-                  {geoLoading ? "..." : "Near me"}
+                  {geoLoading ? "..." : t.header.nearMe}
                 </button>
               </div>
 
@@ -292,19 +351,19 @@ export function LocationBar({
                 <div
                   className="search-dropdown"
                   role="listbox"
-                  aria-label="City search results"
+                  aria-label={t.header.searchPlaceholder}
                 >
                   {searching && (
                     <div className="search-option">
                       <span className="search-option-sub">
-                        Searching locations...
+                        {t.header.searchingLocations}
                       </span>
                     </div>
                   )}
                   {!searching && displayedResults.length === 0 && (
                     <div className="search-option">
                       <span className="search-option-sub">
-                        No matching cities found.
+                        {t.header.noCitiesFound}
                       </span>
                     </div>
                   )}
@@ -348,14 +407,10 @@ export function LocationBar({
                 type="button"
                 className={`btn btn-sm ${isFavorite ? "btn-active" : ""}`}
                 onClick={() => onToggleFavorite(location)}
-                title={
-                  isFavorite
-                    ? "Remove from saved locations"
-                    : "Save location locally"
-                }
+                title={isFavorite ? t.header.unsaveTitle : t.header.saveTitle}
               >
                 <Star size={13} fill={isFavorite ? "currentColor" : "none"} />
-                {isFavorite ? "Saved" : "Save"}
+                {isFavorite ? t.header.saved : t.header.save}
               </button>
 
               <button
@@ -363,10 +418,10 @@ export function LocationBar({
                 type="button"
                 className={`btn btn-sm ${tracked ? "btn-active" : ""}`}
                 onClick={onToggleTrack}
-                title="Track this city in local SQLite snapshot poller"
+                title={t.header.trackTitle}
               >
                 <Database size={13} />
-                {tracked ? "Tracking SQLite" : "Track Snapshots"}
+                {tracked ? t.header.trackingSqlite : t.header.trackSnapshots}
               </button>
 
               <button
@@ -375,18 +430,18 @@ export function LocationBar({
                 className="btn btn-sm"
                 onClick={onPollNow}
                 disabled={polling}
-                title="Capture a MET Norway snapshot into SQLite now"
+                title={t.header.captureTitle}
               >
                 <RefreshCw size={13} className={polling ? "spin" : ""} />
-                {polling ? "Polling..." : "Capture Now"}
+                {polling ? t.header.polling : t.header.captureNow}
               </button>
             </div>
           </div>
 
           {savedLocations.length > 0 && (
-            <div className="favorites-strip" aria-label="Saved locations">
+            <div className="favorites-strip" aria-label={t.header.savedStripLabel}>
               <span className="panel-label" style={{ marginRight: 4 }}>
-                Saved:
+                {t.header.savedStripLabel}
               </span>
               {savedLocations.map((fav) => (
                 <button

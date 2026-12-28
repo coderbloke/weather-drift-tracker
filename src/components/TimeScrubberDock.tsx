@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -16,33 +16,35 @@ import {
   SkipForward,
   Waves,
 } from "lucide-react";
-import {
-  formatMetricDelta,
-  formatMetricValue,
-  METRIC_DEFINITIONS,
-} from "@/lib/domain/metrics";
+import { formatMetricDelta, formatMetricValue } from "@/lib/domain/metrics";
+import { RULER_STEP_OPTIONS, selectTickIndices } from "@/lib/domain/timeline";
 import type {
   DriftStats,
   Granularity,
   MetricKey,
   RulerMode,
+  RulerStep,
   UnitSystem,
 } from "@/lib/domain/types";
+import { formatLeadLabel, formatLeadShort } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/I18nProvider";
 
 export interface ScrubberStop {
+  leadHours: number;
   leadDays: number;
-  label: string;
-  shortLabel: string;
-  issuedAt: string;
+  targetIssuedAt: string;
 }
 
 interface TimeScrubberDockProps {
   stops: ScrubberStop[];
   activeIndex: number;
+  activeRunLabel?: string | null;
   isPlaying: boolean;
   playSpeed: 0.5 | 1 | 2;
   rulerMode: RulerMode;
+  rulerStep: RulerStep;
   cursorIso: string;
+  cursorHourIso: string;
   granularity: Granularity;
   showLatestOverlay: boolean;
   showActualOverlay: boolean;
@@ -54,6 +56,7 @@ interface TimeScrubberDockProps {
   units: UnitSystem;
   onIndexChange: (index: number) => void;
   onRulerModeChange: (mode: RulerMode) => void;
+  onRulerStepChange: (step: RulerStep) => void;
   onTogglePlay: () => void;
   onCycleSpeed: () => void;
   onToggleLatest: () => void;
@@ -62,12 +65,12 @@ interface TimeScrubberDockProps {
   onTogglePin: () => void;
 }
 
-function formatFlipDate(timeIso: string): string {
+function formatFlipDate(timeIso: string, bcp47: string): string {
   if (timeIso.length === 10) {
     const dt = new Date(`${timeIso}T12:00:00Z`);
     return Number.isNaN(dt.getTime())
       ? timeIso
-      : dt.toLocaleDateString("en-US", {
+      : dt.toLocaleDateString(bcp47, {
           month: "short",
           day: "numeric",
           timeZone: "UTC",
@@ -78,28 +81,46 @@ function formatFlipDate(timeIso: string): string {
   return `${day} ${hr}`;
 }
 
-function formatCursorReadout(cursorIso: string, granularity: Granularity): string {
-  if (!cursorIso) return "";
-  const dt = new Date(`${cursorIso.slice(0, 10)}T12:00:00Z`);
+function formatCursorReadout(
+  cursorIso: string,
+  cursorHourIso: string,
+  granularity: Granularity,
+  rulerStep: RulerStep,
+  bcp47: string
+): string {
+  const iso = cursorIso || cursorHourIso;
+  if (!iso) return "";
+  const dt = new Date(`${iso.slice(0, 10)}T12:00:00Z`);
   const dayStr = Number.isNaN(dt.getTime())
-    ? cursorIso.slice(0, 10)
-    : dt.toLocaleDateString("en-US", {
+    ? iso.slice(0, 10)
+    : dt.toLocaleDateString(bcp47, {
         weekday: "short",
         month: "short",
         day: "numeric",
         timeZone: "UTC",
       });
-  if (granularity === "daily") return dayStr;
-  return `${dayStr} · ${cursorIso.slice(11, 16)}`;
+  if (granularity === "hourly" || rulerStep !== "1d") {
+    const hhmm =
+      cursorHourIso.length >= 16
+        ? cursorHourIso.slice(11, 16)
+        : iso.length >= 16
+          ? iso.slice(11, 16)
+          : "00:00";
+    return `${dayStr} · ${hhmm}`;
+  }
+  return dayStr;
 }
 
 export function TimeScrubberDock({
   stops,
   activeIndex,
+  activeRunLabel,
   isPlaying,
   playSpeed,
   rulerMode,
+  rulerStep,
   cursorIso,
+  cursorHourIso,
   granularity,
   showLatestOverlay,
   showActualOverlay,
@@ -111,6 +132,7 @@ export function TimeScrubberDock({
   units,
   onIndexChange,
   onRulerModeChange,
+  onRulerStepChange,
   onTogglePlay,
   onCycleSpeed,
   onToggleLatest,
@@ -118,45 +140,76 @@ export function TimeScrubberDock({
   onToggleRunFan,
   onTogglePin,
 }: TimeScrubberDockProps) {
+  const { locale, t } = useI18n();
   const [footerOpen, setFooterOpen] = useState(true);
 
   const safeIndex = Math.max(0, Math.min(stops.length - 1, activeIndex));
   const currentStop = stops[safeIndex];
-  const primaryDef = METRIC_DEFINITIONS[primaryMetric];
+  const primaryText = t.metrics[primaryMetric];
+
+  const tickIndices = useMemo(
+    () => selectTickIndices(stops.length, 9),
+    [stops.length]
+  );
 
   const isPinnedHere =
     pinnedLeadDays !== null &&
     currentStop &&
     Math.abs(pinnedLeadDays - currentStop.leadDays) < 0.01;
 
+  const pinnedLabel =
+    pinnedLeadDays !== null
+      ? formatLeadShort(pinnedLeadDays * 24, locale)
+      : "";
+
   return (
-    <section
-      className="scrubber-dock"
-      aria-label="Forecast time-travel scrubber"
-    >
+    <section className="scrubber-dock" aria-label={t.scrubber.aria}>
       <div className="scrubber-top">
         <div className="scrubber-title-group">
           <span className="panel-label">
             <History size={14} />
-            Ruler
+            {t.scrubber.rulerLabel}
           </span>
           {currentStop ? (
             <>
               <span className="run-readout mono" id="scrubber-active-label">
-                {currentStop.label}
+                {formatLeadLabel(currentStop.leadHours, locale)}
               </span>
               {rulerMode === "as_of_cursor" ? (
-                <span className="run-issued-meta mono" id="scrubber-cursor-readout">
-                  Viewing as of <strong>{formatCursorReadout(cursorIso, granularity)}</strong>
+                <span
+                  className="run-issued-meta mono"
+                  id="scrubber-cursor-readout"
+                >
+                  {t.scrubber.viewingAsOf}{" "}
+                  <strong>
+                    {formatCursorReadout(
+                      cursorIso,
+                      cursorHourIso,
+                      granularity,
+                      rulerStep,
+                      t.bcp47
+                    )}
+                  </strong>
                 </span>
               ) : (
                 <span className="run-issued-meta mono hide-sm">
-                  Issued ~{currentStop.issuedAt.slice(0, 16).replace("T", " ")} UTC
+                  {t.scrubber.issuedApprox}{" "}
+                  {currentStop.targetIssuedAt.slice(0, 16).replace("T", " ")}{" "}
+                  UTC
+                </span>
+              )}
+              {activeRunLabel && (
+                <span
+                  className="source-tag mono hide-sm"
+                  id="scrubber-source-run-tag"
+                  title={`${t.scrubber.sourceRun} ${activeRunLabel}`}
+                >
+                  {t.scrubber.sourceRun} {activeRunLabel}
                 </span>
               )}
             </>
           ) : (
-            <span className="run-issued-meta">No runs available</span>
+            <span className="run-issued-meta">{t.scrubber.noRuns}</span>
           )}
         </div>
 
@@ -164,28 +217,47 @@ export function TimeScrubberDock({
           <div
             className="segmented"
             role="group"
-            aria-label="Ruler mode"
-            title="Switch between keeping Today fixed on the chart vs. keeping the cursor visually fixed while shifting the calendar to the forecast day"
+            aria-label={t.timeline.rulerStep}
+            title={t.timeline.rulerStepHint}
+          >
+            {RULER_STEP_OPTIONS.map((stepOpt) => (
+              <button
+                key={stepOpt}
+                id={`scrubber-step-${stepOpt}`}
+                type="button"
+                className={`segmented-btn mono ${rulerStep === stepOpt ? "active" : ""}`}
+                onClick={() => onRulerStepChange(stepOpt)}
+                title={t.timeline.rulerStepDescriptions[stepOpt]}
+              >
+                {t.timeline.rulerStepLabels[stepOpt]}
+              </button>
+            ))}
+          </div>
+
+          <div
+            className="segmented"
+            role="group"
+            aria-label={t.scrubber.rulerModeAria}
           >
             <button
               id="ruler-mode-fixed"
               type="button"
               className={`segmented-btn ${rulerMode === "fixed_now" ? "active" : ""}`}
               onClick={() => onRulerModeChange("fixed_now")}
-              title="Cursor stays on Today; forecast curve updates as you scrub"
+              title={t.scrubber.fixedTodayTitle}
             >
               <Crosshair size={12} />
-              Fixed Today
+              {t.scrubber.fixedTodayShort}
             </button>
             <button
               id="ruler-mode-asof"
               type="button"
               className={`segmented-btn ${rulerMode === "as_of_cursor" ? "active" : ""}`}
               onClick={() => onRulerModeChange("as_of_cursor")}
-              title="Cursor stays visually in place and shows the forecast as seen on that previous day"
+              title={t.scrubber.asOfDayTitle}
             >
               <History size={12} />
-              As-Of Day
+              {t.scrubber.asOfDayShort}
             </button>
           </div>
 
@@ -195,10 +267,10 @@ export function TimeScrubberDock({
             className="btn btn-sm"
             disabled={safeIndex <= 0}
             onClick={() => onIndexChange(Math.max(0, safeIndex - 1))}
-            title="Step to earlier forecast run (Left Arrow)"
+            title={t.scrubber.earlierTitle}
           >
             <SkipBack size={13} />
-            <span className="hide-sm">Earlier</span>
+            <span className="hide-sm">{t.scrubber.earlier}</span>
           </button>
 
           <button
@@ -207,10 +279,10 @@ export function TimeScrubberDock({
             className="btn btn-sm btn-primary"
             disabled={stops.length <= 1}
             onClick={onTogglePlay}
-            title="Play or pause forecast evolution animation (Space)"
+            title={t.scrubber.playTitle}
           >
             {isPlaying ? <Pause size={13} /> : <Play size={13} />}
-            {isPlaying ? "Pause" : "Play"}
+            {isPlaying ? t.scrubber.pause : t.scrubber.play}
           </button>
 
           <button
@@ -221,9 +293,9 @@ export function TimeScrubberDock({
             onClick={() =>
               onIndexChange(Math.min(stops.length - 1, safeIndex + 1))
             }
-            title="Step to newer forecast run (Right Arrow)"
+            title={t.scrubber.newerTitle}
           >
-            <span className="hide-sm">Newer</span>
+            <span className="hide-sm">{t.scrubber.newer}</span>
             <SkipForward size={13} />
           </button>
 
@@ -232,7 +304,7 @@ export function TimeScrubberDock({
             type="button"
             className="btn btn-sm mono"
             onClick={onCycleSpeed}
-            title="Cycle playback speed"
+            title={t.scrubber.speedTitle}
           >
             {playSpeed}×
           </button>
@@ -245,8 +317,8 @@ export function TimeScrubberDock({
             aria-expanded={footerOpen}
             title={
               footerOpen
-                ? "Collapse overlays & drift KPIs"
-                : "Expand overlays & drift KPIs"
+                ? t.scrubber.collapseFooterTitle
+                : t.scrubber.expandFooterTitle
             }
           >
             {footerOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
@@ -266,21 +338,25 @@ export function TimeScrubberDock({
             value={safeIndex}
             disabled={stops.length <= 1}
             onChange={(e) => onIndexChange(Number(e.target.value))}
-            aria-label="Scrub forecast issue time"
+            aria-label={t.scrubber.sliderAria}
           />
 
           <div className="scrubber-ticks">
-            {stops.map((stop, idx) => (
-              <button
-                key={`${stop.leadDays}-${idx}`}
-                id={`scrubber-tick-${idx}`}
-                type="button"
-                className={`tick-btn mono ${idx === safeIndex ? "active" : ""}`}
-                onClick={() => onIndexChange(idx)}
-              >
-                {stop.shortLabel}
-              </button>
-            ))}
+            {tickIndices.map((idx) => {
+              const stop = stops[idx];
+              if (!stop) return null;
+              return (
+                <button
+                  key={`${stop.leadHours}-${idx}`}
+                  id={`scrubber-tick-${idx}`}
+                  type="button"
+                  className={`tick-btn mono ${idx === safeIndex ? "active" : ""}`}
+                  onClick={() => onIndexChange(idx)}
+                >
+                  {formatLeadShort(stop.leadHours, locale)}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -295,7 +371,7 @@ export function TimeScrubberDock({
               onClick={onToggleLatest}
             >
               {showLatestOverlay ? <Eye size={13} /> : <EyeOff size={13} />}
-              Latest Ref
+              {t.scrubber.latestRef}
             </button>
 
             <button
@@ -305,7 +381,7 @@ export function TimeScrubberDock({
               onClick={onToggleActuals}
             >
               {showActualOverlay ? <Eye size={13} /> : <EyeOff size={13} />}
-              Observed Actuals
+              {t.scrubber.observedActuals}
             </button>
 
             <button
@@ -313,10 +389,10 @@ export function TimeScrubberDock({
               type="button"
               className={`btn btn-sm ${showRunFan ? "btn-active" : ""}`}
               onClick={onToggleRunFan}
-              title="Show faint historical spaghetti curves from all runs"
+              title={t.scrubber.runFanTitle}
             >
               <Waves size={13} />
-              Run Fan
+              {t.scrubber.runFan}
             </button>
 
             <button
@@ -327,25 +403,29 @@ export function TimeScrubberDock({
               disabled={!currentStop}
               title={
                 pinnedLeadDays !== null
-                  ? "Unpin baseline run"
-                  : "Pin the current scrubbed run on the chart while you scrub elsewhere"
+                  ? t.scrubber.unpinTitle
+                  : t.scrubber.pinTitle
               }
             >
-              {pinnedLeadDays !== null ? <PinOff size={13} /> : <Pin size={13} />}
+              {pinnedLeadDays !== null ? (
+                <PinOff size={13} />
+              ) : (
+                <Pin size={13} />
+              )}
               {pinnedLeadDays !== null
                 ? isPinnedHere
-                  ? "Pinned (Clear)"
-                  : `Pinned D-${pinnedLeadDays.toFixed(pinnedLeadDays % 1 === 0 ? 0 : 1)}`
-                : "Pin Run"}
+                  ? t.scrubber.pinnedClear
+                  : t.scrubber.pinnedAt(pinnedLabel)
+                : t.scrubber.pinRun}
             </button>
           </div>
 
           <div className="kpi-strip">
             <span
               className="kpi-item"
-              title={`Average shift (Latest − Scrubbed) for ${primaryDef.label}`}
+              title={t.scrubber.avgDriftTitle(primaryText.label)}
             >
-              <span>Avg {primaryDef.shortLabel} Drift:</span>
+              <span>{t.scrubber.avgDrift(primaryText.shortLabel)}</span>
               <span
                 className={`kpi-val mono ${
                   primaryDriftStats?.avgShiftFromScrubbed !== null &&
@@ -367,12 +447,11 @@ export function TimeScrubberDock({
             </span>
 
             {primaryDriftStats?.biggestFlip && (
-              <span
-                className="kpi-item"
-                title="Largest single-day/hour shift between scrubbed run and latest forecast"
-              >
+              <span className="kpi-item" title={t.scrubber.biggestFlipTitle}>
                 <span>
-                  Biggest Flip ({formatFlipDate(primaryDriftStats.biggestFlip.time)}):
+                  {t.scrubber.biggestFlip(
+                    formatFlipDate(primaryDriftStats.biggestFlip.time, t.bcp47)
+                  )}
                 </span>
                 <span className="kpi-val mono">
                   {formatMetricDelta(
@@ -386,11 +465,8 @@ export function TimeScrubberDock({
 
             {primaryDriftStats?.maeVsActual !== null &&
               primaryDriftStats?.maeVsActual !== undefined && (
-                <span
-                  className="kpi-item"
-                  title="Mean Absolute Error of this scrubbed run vs observed past actuals"
-                >
-                  <span>Past MAE:</span>
+                <span className="kpi-item" title={t.scrubber.pastMaeTitle}>
+                  <span>{t.scrubber.pastMae}</span>
                   <span className="kpi-val mono">
                     {formatMetricValue(
                       primaryMetric,
@@ -402,11 +478,8 @@ export function TimeScrubberDock({
               )}
 
             {stabilityScore !== null && (
-              <span
-                className="kpi-item"
-                title="0–100 consistency score across all forecast runs (higher = more stable predictions)"
-              >
-                <span>Stability:</span>
+              <span className="kpi-item" title={t.scrubber.stabilityTitle}>
+                <span>{t.scrubber.stability}</span>
                 <span className="kpi-val mono">{stabilityScore}%</span>
               </span>
             )}

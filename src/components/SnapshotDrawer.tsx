@@ -6,6 +6,7 @@ import type {
   SnapshotSummary,
   TrackedLocationRecord,
 } from "@/lib/domain/types";
+import { useI18n } from "@/lib/i18n/I18nProvider";
 
 interface SnapshotDrawerProps {
   open: boolean;
@@ -28,18 +29,20 @@ export function SnapshotDrawer({
   onSelectLocation,
   onUntrackLocation,
 }: SnapshotDrawerProps) {
+  const { t } = useI18n();
+
   if (!open) return null;
 
   return (
     <section
       className="control-panel"
       id="sqlite-snapshot-drawer"
-      aria-label="SQLite Snapshot Store and Custom DB Connector"
+      aria-label={t.snapshotDrawer.aria}
     >
       <div className="panel-header">
         <span className="panel-label">
           <Database size={14} />
-          SQLite Snapshot Store &amp; Custom DB Extension
+          {t.snapshotDrawer.title}
         </span>
 
         <div className="header-actions">
@@ -51,7 +54,9 @@ export function SnapshotDrawer({
             disabled={pollingAll || trackedLocations.length === 0}
           >
             <RefreshCw size={13} />
-            {pollingAll ? "Polling All..." : "Poll All Tracked"}
+            {pollingAll
+              ? t.snapshotDrawer.pollingAll
+              : t.snapshotDrawer.pollAllTracked}
           </button>
           <button
             id="close-snapshot-drawer"
@@ -60,44 +65,30 @@ export function SnapshotDrawer({
             onClick={onClose}
           >
             <X size={13} />
-            Close
+            {t.snapshotDrawer.close}
           </button>
         </div>
       </div>
 
       <p className="chart-desc" style={{ margin: 0 }}>
-        Live MET Norway runs are automatically persisted into{" "}
-        <span className="code-inline">data/snapshots.db</span> (Node 22{" "}
-        <span className="code-inline">node:sqlite</span>) and deduplicated by
-        upstream forecast issue timestamp. Tracked cities are also polled on a
-        background schedule (default every 180 min via{" "}
-        <span className="code-inline">SNAPSHOT_POLL_INTERVAL_MINUTES</span>). To
-        connect your own external polling/database service later, implement{" "}
-        <span className="code-inline">CustomDatabaseConnector</span> in{" "}
-        <span className="code-inline">
-          src/lib/providers/custom-db-skeleton.ts
-        </span>
-        .
+        {t.snapshotDrawer.intro}
       </p>
 
       <div>
         <div className="metric-group-title" style={{ marginBottom: 6 }}>
-          Tracked Locations ({trackedLocations.length})
+          {t.snapshotDrawer.trackedLocationsTitle(trackedLocations.length)}
         </div>
         {trackedLocations.length === 0 ? (
-          <div className="search-option-sub">
-            No cities tracked yet. Click <strong>Track Snapshots</strong> in the
-            top bar to start scheduled SQLite capture for the current city.
-          </div>
+          <div className="search-option-sub">{t.snapshotDrawer.noTracked}</div>
         ) : (
           <div className="snapshot-table-wrap">
             <table className="snapshot-table">
               <thead>
                 <tr>
-                  <th>City</th>
-                  <th>Coordinates</th>
-                  <th>Snapshots</th>
-                  <th>Last Polled (UTC)</th>
+                  <th>{t.snapshotDrawer.colCity}</th>
+                  <th>{t.snapshotDrawer.colCoords}</th>
+                  <th>{t.snapshotDrawer.colSnapshots}</th>
+                  <th>{t.snapshotDrawer.colLastPolled}</th>
                   <th></th>
                 </tr>
               </thead>
@@ -131,14 +122,14 @@ export function SnapshotDrawer({
                     <td className="mono">
                       {loc.lastPolledAt
                         ? loc.lastPolledAt.slice(0, 19).replace("T", " ")
-                        : "Never"}
+                        : t.snapshotDrawer.never}
                     </td>
                     <td>
                       <button
                         type="button"
                         className="btn btn-sm"
                         onClick={() => onUntrackLocation(loc.locationKey)}
-                        title="Stop tracking this location"
+                        title={t.snapshotDrawer.untrackTitle}
                       >
                         <Trash2 size={12} />
                       </button>
@@ -153,24 +144,23 @@ export function SnapshotDrawer({
 
       <div>
         <div className="metric-group-title" style={{ marginBottom: 6 }}>
-          Recent Recorded Snapshots ({recentSnapshots.length})
+          {t.snapshotDrawer.recentSnapshotsTitle(recentSnapshots.length)}
         </div>
         {recentSnapshots.length === 0 ? (
           <div className="search-option-sub">
-            No snapshots stored yet. Enable <strong>MET Norway</strong> or click{" "}
-            <strong>Capture Now</strong> to record your first snapshot.
+            {t.snapshotDrawer.noSnapshots}
           </div>
         ) : (
           <div className="snapshot-table-wrap">
             <table className="snapshot-table">
               <thead>
                 <tr>
-                  <th>Location Key</th>
-                  <th>Provider</th>
-                  <th>Granularity</th>
-                  <th>Issued At (UTC)</th>
-                  <th>Captured At (UTC)</th>
-                  <th>Points</th>
+                  <th>{t.snapshotDrawer.colLocationKey}</th>
+                  <th>{t.snapshotDrawer.colProvider}</th>
+                  <th>{t.snapshotDrawer.colGranularity}</th>
+                  <th>{t.snapshotDrawer.colIssuedAt}</th>
+                  <th>{t.snapshotDrawer.colCapturedAt}</th>
+                  <th>{t.snapshotDrawer.colPoints}</th>
                 </tr>
               </thead>
               <tbody>
@@ -178,7 +168,11 @@ export function SnapshotDrawer({
                   <tr key={snap.id}>
                     <td className="mono">{snap.locationKey}</td>
                     <td className="mono">{snap.providerId}</td>
-                    <td>{snap.granularity}</td>
+                    <td>
+                      {snap.granularity === "daily"
+                        ? t.timeline.days
+                        : t.timeline.hours}
+                    </td>
                     <td className="mono">
                       {snap.issuedAt.slice(0, 16).replace("T", " ")}
                     </td>

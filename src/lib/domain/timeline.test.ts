@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { selectRunAsOf } from "./analytics";
 import { groupMetricsForCharts } from "./metrics";
 import {
+  buildRulerStops,
   buildVisibleTimeline,
   computeFetchDays,
+  getRulerSpanHours,
   resolveCursorIso,
+  selectTickIndices,
   shiftIsoTimestamp,
 } from "./timeline";
+import type { ForecastRun } from "./types";
 
 describe("timeline window & ruler modes", () => {
   it("shifts daily and hourly ISO timestamps cleanly without timezone drift", () => {
@@ -29,6 +34,10 @@ describe("timeline window & ruler modes", () => {
     expect(
       resolveCursorIso("2026-12-24T10:00", "hourly", "as_of_cursor", 2)
     ).toBe("2026-12-22T10:00");
+    // Hourly sliding in daily mode crosses midnight cleanly using exact local hour
+    expect(
+      resolveCursorIso("2026-12-24T04:00", "daily", "as_of_cursor", 6 / 24)
+    ).toBe("2026-12-23");
   });
 
   it("preserves exact visual cursor index across scrubbing in as_of_cursor mode", () => {
@@ -51,7 +60,6 @@ describe("timeline window & ruler modes", () => {
 
     expect(d0.times).toHaveLength(15);
     expect(d3.times).toHaveLength(15);
-    // Cursor stays at the exact same index (4) on the X-axis!
     expect(d0.times.indexOf(d0.cursorIso)).toBe(4);
     expect(d3.times.indexOf(d3.cursorIso)).toBe(4);
     expect(d3.cursorIso).toBe("2026-12-21");
@@ -76,12 +84,59 @@ describe("timeline window & ruler modes", () => {
     expect(res.times[7]).toBe("2026-12-29");
   });
 
-  it("computes sufficient fetch days for both daily and hourly ranges including D-7 buffer", () => {
-    expect(computeFetchDays("daily", 4, 10)).toEqual({
+  it("generates ruler stops for configurable span and step resolutions (1h, 3h, 6h, 12h, 1d)", () => {
+    const hourlyOnDaily = buildRulerStops({
+      spanHours: getRulerSpanHours(3, "daily"), // 72h
+      step: "1h",
+    });
+    expect(hourlyOnDaily).toHaveLength(73);
+    expect(hourlyOnDaily[0].leadHours).toBe(72);
+    expect(hourlyOnDaily[72].leadHours).toBe(0);
+
+    const sixHourly = buildRulerStops({
+      spanHours: getRulerSpanHours(48, "hourly"),
+      step: "6h",
+    });
+    expect(sixHourly.map((s) => s.leadHours)).toEqual([
+      48, 42, 36, 30, 24, 18, 12, 6, 0,
+    ]);
+
+    const ticks = selectTickIndices(hourlyOnDaily.length, 9);
+    expect(ticks.length).toBeLessThanOrEqual(9);
+    expect(ticks[0]).toBe(0);
+    expect(ticks[ticks.length - 1]).toBe(72);
+  });
+
+  it("selects the active forecast run issued at or before an hourly ruler position", () => {
+    const mkRun = (leadHours: number): ForecastRun => ({
+      runId: `r-${leadHours}`,
+      label: `-${leadHours}h`,
+      providerId: "open_meteo_best",
+      leadDays: leadHours / 24,
+      issuedAt: "2026-12-28T00:00:00Z",
+      sourceKind: "single_run",
+      points: [],
+    });
+    const runs = [mkRun(24), mkRun(12), mkRun(6), mkRun(0)];
+
+    expect(selectRunAsOf(runs, 0)?.runId).toBe("r-0");
+    // At -8h, the 6h-ago run had not been issued yet; the 12h-ago run was active!
+    expect(selectRunAsOf(runs, 8 / 24)?.runId).toBe("r-12");
+    expect(selectRunAsOf(runs, 6 / 24)?.runId).toBe("r-6");
+    // Beyond oldest run falls back to oldest
+    expect(selectRunAsOf(runs, 48 / 24)?.runId).toBe("r-24");
+  });
+
+  it("computes sufficient fetch days for both daily and hourly ranges including ruler span buffer", () => {
+    expect(computeFetchDays("daily", 4, 10, 7)).toEqual({
       pastDays: 12,
       forecastDays: 11,
     });
-    expect(computeFetchDays("hourly", 48, 72)).toEqual({
+    expect(computeFetchDays("daily", 4, 10, 14)).toEqual({
+      pastDays: 19,
+      forecastDays: 11,
+    });
+    expect(computeFetchDays("hourly", 48, 72, 7)).toEqual({
       pastDays: 10,
       forecastDays: 5,
     });

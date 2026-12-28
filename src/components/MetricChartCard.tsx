@@ -18,8 +18,8 @@ import {
   computeRunDriftStats,
   computeRunVolatility,
   computeStabilityScore,
-  selectClosestRun,
   selectLatestRun,
+  selectRunAsOf,
 } from "@/lib/domain/analytics";
 import {
   convertMetricValue,
@@ -37,6 +37,12 @@ import type {
   UnitSystem,
   WeatherDataPoint,
 } from "@/lib/domain/types";
+import {
+  formatLeadShort,
+  formatRunLabel,
+  getLocalizedGroupTitle,
+} from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/I18nProvider";
 
 interface MetricChartCardProps {
   group: MetricChartGroup;
@@ -72,11 +78,16 @@ const METRIC_DASH_PATTERNS: Array<string | undefined> = [
   "4 2 1 2",
 ];
 
-function formatAxisTick(timeIso: string, granularity: Granularity): string {
+function formatAxisTick(
+  timeIso: string,
+  granularity: Granularity,
+  bcp47: string,
+  hourShort: string
+): string {
   if (granularity === "daily") {
     const dt = new Date(`${timeIso}T12:00:00Z`);
     if (Number.isNaN(dt.getTime())) return timeIso.slice(5);
-    return dt.toLocaleDateString("en-US", {
+    return dt.toLocaleDateString(bcp47, {
       month: "short",
       day: "numeric",
       timeZone: "UTC",
@@ -87,21 +98,25 @@ function formatAxisTick(timeIso: string, granularity: Granularity): string {
     const dt = new Date(`${timeIso.slice(0, 10)}T12:00:00Z`);
     const dayStr = Number.isNaN(dt.getTime())
       ? timeIso.slice(5, 10)
-      : dt.toLocaleDateString("en-US", {
+      : dt.toLocaleDateString(bcp47, {
           month: "short",
           day: "numeric",
           timeZone: "UTC",
         });
-    return `${dayStr} ${hr}h`;
+    return `${dayStr} ${hr}${hourShort}`;
   }
   return `${hr}:00`;
 }
 
-function formatTooltipHeader(timeIso: string, granularity: Granularity): string {
+function formatTooltipHeader(
+  timeIso: string,
+  granularity: Granularity,
+  bcp47: string
+): string {
   if (granularity === "daily") {
     const dt = new Date(`${timeIso}T12:00:00Z`);
     if (Number.isNaN(dt.getTime())) return timeIso;
-    return dt.toLocaleDateString("en-US", {
+    return dt.toLocaleDateString(bcp47, {
       weekday: "short",
       month: "short",
       day: "numeric",
@@ -112,7 +127,7 @@ function formatTooltipHeader(timeIso: string, granularity: Granularity): string 
   const dt = new Date(`${timeIso.slice(0, 10)}T12:00:00Z`);
   const dayStr = Number.isNaN(dt.getTime())
     ? timeIso.slice(0, 10)
-    : dt.toLocaleDateString("en-US", {
+    : dt.toLocaleDateString(bcp47, {
         weekday: "short",
         month: "short",
         day: "numeric",
@@ -121,23 +136,22 @@ function formatTooltipHeader(timeIso: string, granularity: Granularity): string 
   return `${dayStr} · ${timeIso.slice(11, 16)}`;
 }
 
-function formatCursorShort(timeIso: string, granularity: Granularity): string {
+function formatCursorShort(
+  timeIso: string,
+  granularity: Granularity,
+  bcp47: string,
+  hourShort: string
+): string {
   const dt = new Date(`${timeIso.slice(0, 10)}T12:00:00Z`);
   const dayStr = Number.isNaN(dt.getTime())
     ? timeIso.slice(5, 10)
-    : dt.toLocaleDateString("en-US", {
+    : dt.toLocaleDateString(bcp47, {
         month: "short",
         day: "numeric",
         timeZone: "UTC",
       });
   if (granularity === "daily") return dayStr;
-  return `${dayStr} ${timeIso.slice(11, 13)}h`;
-}
-
-function formatLeadTag(leadDays: number): string {
-  if (leadDays <= 0) return "D-0";
-  if (leadDays < 1) return `-${Math.max(1, Math.round(leadDays * 24))}h`;
-  return `D-${Number.isInteger(leadDays) ? leadDays : leadDays.toFixed(1)}`;
+  return `${dayStr} ${timeIso.slice(11, 13)}${hourShort}`;
 }
 
 function indexMetric(
@@ -188,8 +202,10 @@ export function MetricChartCard({
   showActualOverlay,
   showRunFan,
 }: MetricChartCardProps) {
+  const { locale, t } = useI18n();
   const primaryMetric = group.primaryMetric;
-  const primaryDef = METRIC_DEFINITIONS[primaryMetric];
+  const primaryLoc = t.metrics[primaryMetric];
+  const groupTitle = getLocalizedGroupTitle(group, t);
   const unitLabel = getMetricUnit(primaryMetric, units);
   const primaryBundle = bundles[0] ?? null;
   const isMultiMetric = group.metrics.length > 1;
@@ -214,11 +230,11 @@ export function MetricChartCard({
     }
 
     const providerRuns = bundles.map((bundle) => {
-      const scrubbed = selectClosestRun(bundle.runs, scrubLeadDays);
+      const scrubbed = selectRunAsOf(bundle.runs, scrubLeadDays);
       const latest = selectLatestRun(bundle.runs);
       const pinned =
         pinnedLeadDays !== null
-          ? selectClosestRun(bundle.runs, pinnedLeadDays)
+          ? selectRunAsOf(bundle.runs, pinnedLeadDays)
           : null;
 
       const scrubbedMaps = new Map<MetricKey, Map<string, number | null>>();
@@ -266,7 +282,7 @@ export function MetricChartCard({
     const cursorRef = timelineTimes.includes(cursorIso)
       ? cursorIso
       : timelineTimes.reduce<string | null>(
-          (acc, t) => (t <= cursorIso ? t : acc),
+          (acc, tm) => (tm <= cursorIso ? tm : acc),
           null
         );
 
@@ -278,6 +294,7 @@ export function MetricChartCard({
     const builtSeriesMeta: RenderSeriesMeta[] = [];
     group.metrics.forEach((mKey, metricIdx) => {
       const mDef = METRIC_DEFINITIONS[mKey];
+      const mLoc = t.metrics[mKey];
       for (const pr of providerRuns) {
         const pid = pr.bundle.providerId;
         const color =
@@ -292,10 +309,12 @@ export function MetricChartCard({
         builtSeriesMeta.push({
           id: `${mKey}__${pid}`,
           metricKey: mKey,
-          metricShortLabel: mDef.shortLabel,
+          metricShortLabel: mLoc.shortLabel,
           providerId: pid,
           providerShortName: pr.bundle.shortName,
-          scrubLabel: pr.scrubbed?.label ?? "No run",
+          scrubLabel: pr.scrubbed
+            ? formatRunLabel(pr.scrubbed, locale)
+            : t.scrubber.noRuns,
           color,
           dashPattern,
           hasDistinctLatest: Boolean(
@@ -314,7 +333,7 @@ export function MetricChartCard({
     const builtRows: ChartRow[] = timelineTimes.map((time) => {
       const row: ChartRow = {
         time,
-        label: formatAxisTick(time, granularity),
+        label: formatAxisTick(time, granularity, t.bcp47, t.timeline.hourShort),
         isBeforeCursor: time <= cursorIso,
         isRealPast: time <= realNowIso,
       };
@@ -374,7 +393,7 @@ export function MetricChartCard({
     );
 
     const primaryScrubbed = primaryBundle
-      ? selectClosestRun(primaryBundle.runs, scrubLeadDays)
+      ? selectRunAsOf(primaryBundle.runs, scrubLeadDays)
       : null;
     const primaryLatest = primaryBundle
       ? selectLatestRun(primaryBundle.runs)
@@ -411,6 +430,7 @@ export function MetricChartCard({
     group.metrics,
     isMultiMetric,
     isMultiProvider,
+    locale,
     observed,
     pinnedLeadDays,
     primaryBundle,
@@ -419,6 +439,7 @@ export function MetricChartCard({
     scrubLeadDays,
     showRealNowMarker,
     showRunFan,
+    t,
     timelineTimes,
     units,
   ]);
@@ -434,23 +455,29 @@ export function MetricChartCard({
 
   const cursorLabelText =
     rulerMode === "fixed_now"
-      ? "Now"
+      ? t.chart.now
       : scrubLeadDays <= 0
-        ? "Now (D-0)"
-        : `${formatLeadTag(scrubLeadDays)} · ${formatCursorShort(cursorIso, granularity)}`;
+        ? t.chart.nowD0
+        : `${formatLeadShort(scrubLeadDays * 24, locale)} · ${formatCursorShort(
+            cursorIso,
+            granularity,
+            t.bcp47,
+            t.timeline.hourShort
+          )}`;
 
   return (
     <article className="chart-card" id={`chart-card-${group.id}`}>
       <div className="chart-card-head">
         <div>
           <h2 className="chart-title">
-            {group.title}
+            {groupTitle}
             <span className="chart-unit mono">{unitLabel}</span>
           </h2>
           {isMultiMetric ? (
             <div className="chart-metric-pills">
               {group.metrics.map((mKey) => {
                 const mDef = METRIC_DEFINITIONS[mKey];
+                const mLoc = t.metrics[mKey];
                 return (
                   <span key={mKey} className="chart-metric-pill">
                     {!isMultiProvider && (
@@ -459,13 +486,13 @@ export function MetricChartCard({
                         style={{ backgroundColor: mDef.seriesColor }}
                       />
                     )}
-                    {mDef.shortLabel}
+                    {mLoc.shortLabel}
                   </span>
                 );
               })}
             </div>
           ) : (
-            <p className="chart-desc">{group.description}</p>
+            <p className="chart-desc">{primaryLoc.description}</p>
           )}
         </div>
 
@@ -473,9 +500,10 @@ export function MetricChartCard({
           {driftStats.avgShiftFromScrubbed !== null && (
             <span
               className="stat-badge mono"
-              title={`Mean shift from scrubbed run to latest forecast for ${primaryDef.label} (Latest − Scrubbed)`}
+              title={t.chart.deltaLatestTitle(primaryLoc.label)}
             >
-              {isMultiMetric ? `${primaryDef.shortLabel} ` : ""}Δ Latest:{" "}
+              {isMultiMetric ? `${primaryLoc.shortLabel} ` : ""}
+              {t.chart.deltaLatest}{" "}
               <strong>
                 {formatMetricDelta(
                   primaryMetric,
@@ -488,9 +516,9 @@ export function MetricChartCard({
           {driftStats.maeVsActual !== null && (
             <span
               className="stat-badge mono"
-              title={`Mean Absolute Error of scrubbed run against observed actuals for ${primaryDef.label}`}
+              title={t.chart.maeTitle(primaryLoc.label)}
             >
-              MAE:{" "}
+              {t.chart.mae}{" "}
               <strong>
                 {formatMetricValue(
                   primaryMetric,
@@ -503,9 +531,9 @@ export function MetricChartCard({
           {stabilityScore !== null && (
             <span
               className="stat-badge mono"
-              title={`Consistency score across historical runs for ${primaryDef.label} (0–100%)`}
+              title={t.chart.stabilityTitle(primaryLoc.label)}
             >
-              Stability: <strong>{stabilityScore}%</strong>
+              {t.chart.stability} <strong>{stabilityScore}%</strong>
             </span>
           )}
         </div>
@@ -513,9 +541,8 @@ export function MetricChartCard({
 
       {!hasAnyData ? (
         <div className="empty-state">
-          No data for <strong>{group.title}</strong> from the currently selected
-          weather source(s). Try enabling <strong>Best Match</strong> or{" "}
-          <strong>GFS</strong>.
+          {t.chart.noDataPrefix} <strong>{groupTitle}</strong>{" "}
+          {t.chart.noDataSuffix}
         </div>
       ) : (
         <div className="chart-body">
@@ -545,7 +572,7 @@ export function MetricChartCard({
               <XAxis
                 dataKey="time"
                 tickFormatter={(val: string) =>
-                  formatAxisTick(val, granularity)
+                  formatAxisTick(val, granularity, t.bcp47, t.timeline.hourShort)
                 }
                 tick={{ fontSize: 11, fill: "var(--text-muted)" }}
                 axisLine={{ stroke: "var(--border-hairline)" }}
@@ -576,13 +603,13 @@ export function MetricChartCard({
                   const badgeText =
                     rulerMode === "fixed_now"
                       ? row.isRealPast
-                        ? "OBSERVED"
-                        : "FORECAST"
+                        ? t.chart.badgeObserved
+                        : t.chart.badgeForecast
                       : row.isBeforeCursor
-                        ? "BEFORE RUN"
+                        ? t.chart.badgeBeforeRun
                         : row.isRealPast
-                          ? "PAST FORECAST"
-                          : "FORECAST";
+                          ? t.chart.badgePastForecast
+                          : t.chart.badgeForecast;
 
                   const badgeColor =
                     rulerMode === "fixed_now"
@@ -599,7 +626,7 @@ export function MetricChartCard({
                     <div className="drift-tooltip">
                       <div className="drift-tooltip-time">
                         <span>
-                          {formatTooltipHeader(row.time, granularity)}
+                          {formatTooltipHeader(row.time, granularity, t.bcp47)}
                         </span>
                         <span
                           className="mono"
@@ -611,6 +638,7 @@ export function MetricChartCard({
 
                       {group.metrics.map((mKey, mIdx) => {
                         const mDef = METRIC_DEFINITIONS[mKey];
+                        const mLoc = t.metrics[mKey];
                         const rawActual = row[`raw_actual__${mKey}`] as
                           | number
                           | null
@@ -619,8 +647,11 @@ export function MetricChartCard({
                           (s) => s.metricKey === mKey
                         );
 
-                        // Compact single-line layout when multiple metrics share a chart for a single provider
-                        if (isMultiMetric && !isMultiProvider && metricSeries.length === 1) {
+                        if (
+                          isMultiMetric &&
+                          !isMultiProvider &&
+                          metricSeries.length === 1
+                        ) {
                           const series = metricSeries[0];
                           const rawScrub = row[series.rawScrubKey] as
                             | number
@@ -639,23 +670,34 @@ export function MetricChartCard({
                           return (
                             <div
                               key={mKey}
-                              className={mIdx > 0 ? "drift-tooltip-compact-item" : undefined}
+                              className={
+                                mIdx > 0
+                                  ? "drift-tooltip-compact-item"
+                                  : undefined
+                              }
                             >
                               <div className="drift-tooltip-row">
                                 <span className="drift-tooltip-name">
                                   <span
                                     className="color-dot"
-                                    style={{ backgroundColor: mDef.seriesColor }}
+                                    style={{
+                                      backgroundColor: mDef.seriesColor,
+                                    }}
                                   />
-                                  {mDef.shortLabel}
+                                  {mLoc.shortLabel}
                                 </span>
                                 <span className="mono">
-                                  <strong>{formatMetricValue(mKey, rawScrub, units)}</strong>
+                                  <strong>
+                                    {formatMetricValue(mKey, rawScrub, units)}
+                                  </strong>
                                   {showLatestOverlay &&
                                     series.hasDistinctLatest &&
                                     deltaLatest !== null && (
                                       <span
-                                        style={{ marginLeft: 5, fontSize: "0.72rem" }}
+                                        style={{
+                                          marginLeft: 5,
+                                          fontSize: "0.72rem",
+                                        }}
                                         className={
                                           deltaLatest > 0.05
                                             ? "delta-pos"
@@ -664,7 +706,14 @@ export function MetricChartCard({
                                               : ""
                                         }
                                       >
-                                        ({formatMetricDelta(mKey, deltaLatest, units, false)})
+                                        (
+                                        {formatMetricDelta(
+                                          mKey,
+                                          deltaLatest,
+                                          units,
+                                          false
+                                        )}
+                                        )
                                       </span>
                                     )}
                                   {showActualOverlay &&
@@ -677,7 +726,13 @@ export function MetricChartCard({
                                           color: "var(--text-muted)",
                                         }}
                                       >
-                                        Act {formatMetricValue(mKey, rawActual, units, false)}
+                                        {t.chart.actualShort}{" "}
+                                        {formatMetricValue(
+                                          mKey,
+                                          rawActual,
+                                          units,
+                                          false
+                                        )}
                                       </span>
                                     )}
                                 </span>
@@ -705,7 +760,7 @@ export function MetricChartCard({
                                     }}
                                   />
                                 )}
-                                <span>{mDef.shortLabel}</span>
+                                <span>{mLoc.shortLabel}</span>
                               </div>
                             )}
 
@@ -720,7 +775,7 @@ export function MetricChartCard({
                                         backgroundColor: "var(--actual-line)",
                                       }}
                                     />
-                                    Observed Actual
+                                    {t.chart.observedActual}
                                   </span>
                                   <strong className="mono">
                                     {formatMetricValue(mKey, rawActual, units)}
@@ -749,10 +804,7 @@ export function MetricChartCard({
                                   : null;
 
                               return (
-                                <div
-                                  key={series.id}
-                                  style={{ marginTop: 2 }}
-                                >
+                                <div key={series.id} style={{ marginTop: 2 }}>
                                   <div className="drift-tooltip-row">
                                     <span className="drift-tooltip-name">
                                       <span
@@ -761,7 +813,8 @@ export function MetricChartCard({
                                           backgroundColor: series.color,
                                         }}
                                       />
-                                      {series.providerShortName} (Scrubbed)
+                                      {series.providerShortName} (
+                                      {t.chart.scrubbedTag})
                                     </span>
                                     <strong className="mono">
                                       {formatMetricValue(
@@ -784,7 +837,7 @@ export function MetricChartCard({
                                         }}
                                       >
                                         <span className="drift-tooltip-name">
-                                          Latest Ref
+                                          {t.chart.latestRef}
                                         </span>
                                         <span className="mono">
                                           {formatMetricValue(
@@ -833,7 +886,7 @@ export function MetricChartCard({
                                         }}
                                       >
                                         <span className="drift-tooltip-name">
-                                          Pinned Run
+                                          {t.chart.pinnedRun}
                                         </span>
                                         <span className="mono">
                                           {formatMetricValue(
@@ -855,7 +908,6 @@ export function MetricChartCard({
                 }}
               />
 
-              {/* Secondary Real Today marker when viewing an earlier forecast day in As-Of mode */}
               {realNowReferenceLabel && (
                 <ReferenceLine
                   x={realNowReferenceLabel}
@@ -864,7 +916,7 @@ export function MetricChartCard({
                   strokeWidth={1.2}
                   strokeOpacity={0.75}
                   label={{
-                    value: "Real Now",
+                    value: t.chart.realNow,
                     position: "insideTopLeft",
                     fill: "var(--text-muted)",
                     fontSize: 9.5,
@@ -873,7 +925,6 @@ export function MetricChartCard({
                 />
               )}
 
-              {/* Primary Cursor Line (Fixed Now or Visually-Fixed As-Of Day) */}
               {cursorReferenceLabel && (
                 <ReferenceLine
                   x={cursorReferenceLabel}
@@ -890,7 +941,6 @@ export function MetricChartCard({
                 />
               )}
 
-              {/* Faint spaghetti fan of all runs for primary provider */}
               {fanSeriesMeta.map((fan) => (
                 <Line
                   key={fan.key}
@@ -906,7 +956,6 @@ export function MetricChartCard({
                 />
               ))}
 
-              {/* Latest reference overlay (dashed) */}
               {showLatestOverlay &&
                 seriesMeta.map((series) =>
                   series.hasDistinctLatest ? (
@@ -931,7 +980,6 @@ export function MetricChartCard({
                   ) : null
                 )}
 
-              {/* Pinned comparison run (dotted) */}
               {pinnedLeadDays !== null &&
                 primaryBundle &&
                 seriesMeta
@@ -953,7 +1001,6 @@ export function MetricChartCard({
                     />
                   ))}
 
-              {/* Active scrubbed forecast series */}
               {seriesMeta.map((series) => {
                 if (isBarGroup && !isMultiProvider) {
                   return (
@@ -1004,7 +1051,6 @@ export function MetricChartCard({
                 );
               })}
 
-              {/* Observed actuals overlay */}
               {showActualOverlay &&
                 group.metrics.map((mKey) => {
                   const mColor = METRIC_DEFINITIONS[mKey].seriesColor;
@@ -1091,19 +1137,19 @@ export function MetricChartCard({
         {showLatestOverlay && (
           <span className="legend-item">
             <span className="legend-swatch dashed" />
-            Latest Ref
+            {t.chart.latestRef}
           </span>
         )}
         {showActualOverlay && (
           <span className="legend-item">
             <span className="legend-swatch actual" />
-            Observed Actual
+            {t.chart.observedActual}
           </span>
         )}
         {pinnedLeadDays !== null && (
           <span className="legend-item">
             <span className="legend-swatch pinned" />
-            Pinned Baseline
+            {t.chart.pinnedBaseline}
           </span>
         )}
       </div>

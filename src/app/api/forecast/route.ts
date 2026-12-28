@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { DEFAULT_LOCATION, makeLocationKey } from "@/lib/domain/locations";
-import type { Granularity, LocationPoint, ProviderId } from "@/lib/domain/types";
+import { isValidRulerStep } from "@/lib/domain/timeline";
+import type {
+  Granularity,
+  LocationPoint,
+  ProviderId,
+  RulerStep,
+} from "@/lib/domain/types";
 import {
   fetchUnifiedForecast,
   isValidProviderId,
@@ -50,7 +56,7 @@ export async function GET(request: Request) {
   const rawPastDays = searchParams.get("pastDays");
   const parsedPastDays = rawPastDays !== null ? Number(rawPastDays) : NaN;
   const pastDays = Number.isFinite(parsedPastDays)
-    ? Math.max(0, Math.min(30, Math.trunc(parsedPastDays)))
+    ? Math.max(0, Math.min(45, Math.trunc(parsedPastDays)))
     : undefined;
 
   const rawForecastDays = searchParams.get("forecastDays");
@@ -58,6 +64,18 @@ export async function GET(request: Request) {
     rawForecastDays !== null ? Number(rawForecastDays) : NaN;
   const forecastDays = Number.isFinite(parsedForecastDays)
     ? Math.max(1, Math.min(16, Math.trunc(parsedForecastDays)))
+    : undefined;
+
+  const rawRulerSpanHours = searchParams.get("rulerSpanHours");
+  const parsedRulerSpanHours =
+    rawRulerSpanHours !== null ? Number(rawRulerSpanHours) : NaN;
+  const rulerSpanHours = Number.isFinite(parsedRulerSpanHours)
+    ? Math.max(6, Math.min(720, Math.trunc(parsedRulerSpanHours)))
+    : undefined;
+
+  const rawRulerStep = searchParams.get("rulerStep");
+  const rulerStep: RulerStep | undefined = isValidRulerStep(rawRulerStep)
+    ? rawRulerStep
     : undefined;
 
   const location: LocationPoint = {
@@ -80,6 +98,8 @@ export async function GET(request: Request) {
       hourlyDayOffset,
       pastDays,
       forecastDays,
+      rulerSpanHours,
+      rulerStep,
     });
 
     return NextResponse.json(forecast, {

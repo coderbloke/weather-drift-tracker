@@ -2,6 +2,11 @@ export type Granularity = "daily" | "hourly";
 
 export type RulerMode = "fixed_now" | "as_of_cursor";
 
+/** Supported step increments for sliding the time-travel ruler. */
+export type RulerStep = "1h" | "3h" | "6h" | "12h" | "1d";
+
+export type Locale = "en" | "hu";
+
 export type UnitSystem = "metric" | "imperial";
 
 export type ProviderId =
@@ -62,6 +67,7 @@ export interface WeatherDataPoint {
 export type RunSourceKind =
   | "live"
   | "previous_runs"
+  | "single_run"
   | "sqlite_snapshot"
   | "skeleton_demo";
 
@@ -108,6 +114,8 @@ export interface ForecastResponse {
   granularity: Granularity;
   generatedAt: string;
   nowIso: string;
+  /** Exact local current hour ("YYYY-MM-DDTHH:00") even in daily mode for hourly ruler stepping. */
+  nowLocalHourIso: string;
   timezone: string;
   timelineTimes: string[];
   observed: WeatherDataPoint[];

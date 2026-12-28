@@ -5,6 +5,7 @@ import type {
   LocationPoint,
   ProviderId,
   ProviderMetadata,
+  RulerStep,
 } from "@/lib/domain/types";
 import { getSqliteSnapshotStore } from "@/lib/storage/sqlite-store";
 import { ensureBackgroundPollerStarted } from "@/lib/storage/poller";
@@ -56,6 +57,8 @@ export interface UnifiedForecastRequest {
   hourlyDayOffset?: number;
   pastDays?: number;
   forecastDays?: number;
+  rulerSpanHours?: number;
+  rulerStep?: RulerStep;
   snapshotStore?: SnapshotStore;
 }
 
@@ -65,7 +68,7 @@ export async function fetchUnifiedForecast(
   ensureBackgroundPollerStarted();
 
   const snapshotStore = req.snapshotStore ?? getSqliteSnapshotStore();
-  const pastDays = Math.max(0, Math.min(30, Math.trunc(req.pastDays ?? 12)));
+  const pastDays = Math.max(0, Math.min(45, Math.trunc(req.pastDays ?? 12)));
   const forecastDays = Math.max(1, Math.min(16, Math.trunc(req.forecastDays ?? 11)));
   const hourlyDayOffset = Math.max(-7, Math.min(10, req.hourlyDayOffset ?? 0));
 
@@ -109,6 +112,8 @@ export async function fetchUnifiedForecast(
         forecastDays,
         hourlyDayOffset,
         nowLocalIso,
+        rulerSpanHours: req.rulerSpanHours,
+        rulerStep: req.rulerStep,
         snapshotStore,
       })
     )
@@ -136,6 +141,7 @@ export async function fetchUnifiedForecast(
     granularity: req.granularity,
     generatedAt: new Date().toISOString(),
     nowIso: req.granularity === "daily" ? nowLocalIso.slice(0, 10) : nowLocalIso,
+    nowLocalHourIso: nowLocalIso,
     timezone,
     timelineTimes,
     observed,

@@ -7,8 +7,8 @@ import {
   computeRunDriftStats,
   computeRunVolatility,
   computeStabilityScore,
-  selectClosestRun,
   selectLatestRun,
+  selectRunAsOf,
 } from "@/lib/domain/analytics";
 import { DEFAULT_LOCATION, makeLocationKey } from "@/lib/domain/locations";
 import {
@@ -17,31 +17,46 @@ import {
   groupMetricsForCharts,
 } from "@/lib/domain/metrics";
 import {
+  buildRulerStops,
   buildVisibleTimeline,
   clampDurationAfter,
   clampDurationBefore,
+  clampRulerSpan,
   computeFetchDays,
+  DEFAULT_RULER_STEP,
   DEFAULT_TIMELINE_WINDOW,
+  getRulerSpanHours,
+  isValidRulerStep,
+  RULER_SPAN_LIMITS,
 } from "@/lib/domain/timeline";
 import type {
   ForecastResponse,
   Granularity,
+  Locale,
   LocationPoint,
   MetricKey,
   ProviderId,
   ProviderMetadata,
   RulerMode,
+  RulerStep,
   SnapshotSummary,
   TrackedLocationRecord,
   UnitSystem,
 } from "@/lib/domain/types";
+import {
+  formatRunLabel,
+  getDictionary,
+  isSupportedLocale,
+  resolveInitialLocale,
+} from "@/lib/i18n";
+import { I18nProvider } from "@/lib/i18n/I18nProvider";
 import { LocationBar } from "./LocationBar";
 import { MetricChartCard } from "./MetricChartCard";
 import { MetricFilter } from "./MetricFilter";
 import { SnapshotDrawer } from "./SnapshotDrawer";
 import { SourceSelector } from "./SourceSelector";
 import { TimelineSettingsPanel } from "./TimelineSettingsPanel";
-import { type ScrubberStop, TimeScrubberDock } from "./TimeScrubberDock";
+import { TimeScrubberDock } from "./TimeScrubberDock";
 
 interface WeatherDriftAppProps {
   availableProviders: ProviderMetadata[];
@@ -50,52 +65,10 @@ interface WeatherDriftAppProps {
 const STORAGE_SAVED_KEY = "weather-drift:saved-locations:v1";
 const STORAGE_THEME_KEY = "weather-drift:theme:v1";
 const STORAGE_UNITS_KEY = "weather-drift:units:v1";
+const STORAGE_LOCALE_KEY = "weather-drift:locale:v1";
 
 function isMetricKey(v: string): v is MetricKey {
   return (ALL_METRIC_KEYS as string[]).includes(v);
-}
-
-function buildScrubberStops(forecast: ForecastResponse | null): ScrubberStop[] {
-  if (!forecast || forecast.providers.length === 0) return [];
-
-  const byBucket = new Map<
-    number,
-    { stop: ScrubberStop; priority: number }
-  >();
-
-  for (const bundle of forecast.providers) {
-    for (const run of bundle.runs) {
-      const bucket = Math.round(run.leadDays * 10) / 10;
-      const priority =
-        run.sourceKind === "live" || run.sourceKind === "previous_runs"
-          ? 3
-          : run.sourceKind === "sqlite_snapshot"
-            ? 2
-            : 1;
-      const existing = byBucket.get(bucket);
-      if (!existing || priority > existing.priority) {
-        const shortLabel =
-          bucket === 0
-            ? "Latest"
-            : bucket < 1
-              ? `-${Math.max(1, Math.round(bucket * 24))}h`
-              : `D-${Number.isInteger(bucket) ? bucket : bucket.toFixed(1)}`;
-        byBucket.set(bucket, {
-          priority,
-          stop: {
-            leadDays: bucket,
-            label: run.label,
-            shortLabel,
-            issuedAt: run.issuedAt,
-          },
-        });
-      }
-    }
-  }
-
-  return Array.from(byBucket.values())
-    .map((entry) => entry.stop)
-    .sort((a, b) => b.leadDays - a.leadDays);
 }
 
 export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
@@ -106,14 +79,36 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
     [availableProviders]
   );
 
+  // Language / Locale state (EN + HU, extensible)
+  const [locale, setLocaleState] = useState<Locale>(() => {
+    const rawLang = searchParams.get("lang");
+    return isSupportedLocale(rawLang) ? rawLang : "en";
+  });
+  const hasUrlLangRef = useRef(Boolean(searchParams.get("lang")));
+  const t = useMemo(() => getDictionary(locale), [locale]);
+
+  const handleLocaleChange = useCallback((next: Locale) => {
+    setLocaleState(next);
+    try {
+      localStorage.setItem(STORAGE_LOCALE_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
   // Initialize core state from URL query params when present
   const [location, setLocation] = useState<LocationPoint>(() => {
     const lat = Number(searchParams.get("lat"));
     const lon = Number(searchParams.get("lon"));
-    if (Number.isFinite(lat) && Number.isFinite(lon) && searchParams.get("lat")) {
+    if (
+      Number.isFinite(lat) &&
+      Number.isFinite(lon) &&
+      searchParams.get("lat")
+    ) {
       return {
         id: makeLocationKey(lat, lon),
-        name: searchParams.get("name") || `${lat.toFixed(2)}, ${lon.toFixed(2)}`,
+        name:
+          searchParams.get("name") || `${lat.toFixed(2)}, ${lon.toFixed(2)}`,
         country: searchParams.get("country") || undefined,
         latitude: lat,
         longitude: lon,
@@ -125,7 +120,8 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
   const initialGranularity: Granularity =
     searchParams.get("g") === "hourly" ? "hourly" : "daily";
 
-  const [granularity, setGranularity] = useState<Granularity>(initialGranularity);
+  const [granularity, setGranularity] =
+    useState<Granularity>(initialGranularity);
 
   // Preserve independent daily & hourly before/after cursor durations
   const [dailyBefore, setDailyBefore] = useState<number>(() => {
@@ -143,7 +139,10 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
   });
 
   const [hourlyBefore, setHourlyBefore] = useState<number>(() => {
-    if (initialGranularity === "hourly" && searchParams.get("before") !== null) {
+    if (
+      initialGranularity === "hourly" &&
+      searchParams.get("before") !== null
+    ) {
       return clampDurationBefore(Number(searchParams.get("before")), "hourly");
     }
     return DEFAULT_TIMELINE_WINDOW.hourly.before;
@@ -156,20 +155,52 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
     return DEFAULT_TIMELINE_WINDOW.hourly.after;
   });
 
+  // Independent ruler lookback timespan (days for daily, hours for hourly)
+  const [dailyRulerSpan, setDailyRulerSpan] = useState<number>(() => {
+    if (initialGranularity === "daily" && searchParams.get("rspan") !== null) {
+      return clampRulerSpan(Number(searchParams.get("rspan")), "daily");
+    }
+    return RULER_SPAN_LIMITS.daily.defaultSpan;
+  });
+
+  const [hourlyRulerSpan, setHourlyRulerSpan] = useState<number>(() => {
+    if (initialGranularity === "hourly" && searchParams.get("rspan") !== null) {
+      return clampRulerSpan(Number(searchParams.get("rspan")), "hourly");
+    }
+    return RULER_SPAN_LIMITS.hourly.defaultSpan;
+  });
+
+  // Independent ruler step resolutions ("1h" | "3h" | "6h" | "12h" | "1d") for both daily & hourly
+  const [dailyRulerStep, setDailyRulerStep] = useState<RulerStep>(() => {
+    const raw = searchParams.get("rstep");
+    if (initialGranularity === "daily" && isValidRulerStep(raw)) return raw;
+    return DEFAULT_RULER_STEP.daily;
+  });
+
+  const [hourlyRulerStep, setHourlyRulerStep] = useState<RulerStep>(() => {
+    const raw = searchParams.get("rstep");
+    if (initialGranularity === "hourly" && isValidRulerStep(raw)) return raw;
+    return DEFAULT_RULER_STEP.hourly;
+  });
+
   const [rulerMode, setRulerMode] = useState<RulerMode>(() =>
     searchParams.get("ruler") === "asof" ? "as_of_cursor" : "fixed_now"
   );
 
-  const [selectedProviders, setSelectedProviders] = useState<ProviderId[]>(() => {
-    const raw = searchParams.get("sources");
-    if (raw) {
-      const parsed = raw
-        .split(",")
-        .filter((s): s is ProviderId => validProviderIds.has(s as ProviderId));
-      if (parsed.length > 0) return parsed;
+  const [selectedProviders, setSelectedProviders] = useState<ProviderId[]>(
+    () => {
+      const raw = searchParams.get("sources");
+      if (raw) {
+        const parsed = raw
+          .split(",")
+          .filter((s): s is ProviderId =>
+            validProviderIds.has(s as ProviderId)
+          );
+        if (parsed.length > 0) return parsed;
+      }
+      return ["open_meteo_best"];
     }
-    return ["open_meteo_best"];
-  });
+  );
 
   const [compareMode, setCompareMode] = useState<boolean>(
     () => selectedProviders.length > 1
@@ -221,19 +252,22 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
   const [savedLocations, setSavedLocations] = useState<LocationPoint[]>([]);
   const [twoColumnLayout, setTwoColumnLayout] = useState(true);
 
-  // Collapsible section visibility states:
-  // Top panels start collapsed so the ruler and charts sit near the top of the viewport.
-  // Bottom panels (Metrics & Sources) start open below the charts and can be collapsed individually.
   const [locationPanelOpen, setLocationPanelOpen] = useState(false);
   const [timelinePanelOpen, setTimelinePanelOpen] = useState(false);
   const [metricsPanelOpen, setMetricsPanelOpen] = useState(true);
   const [sourcesPanelOpen, setSourcesPanelOpen] = useState(true);
 
-  // Scrubber & overlays state: track semantic leadDays (default D-3 so drift vs Latest is visible immediately)
-  const [selectedLeadDays, setSelectedLeadDays] = useState<number>(() => {
-    const raw = searchParams.get("lead");
-    const parsed = raw !== null ? Number(raw) : NaN;
-    return Number.isFinite(parsed) ? parsed : 3;
+  // Scrubber & overlays state: track semantic leadHours (default 72h = D-3 so drift vs Latest is visible immediately)
+  const [selectedLeadHours, setSelectedLeadHours] = useState<number>(() => {
+    const rawHours = searchParams.get("leadH");
+    if (rawHours !== null && Number.isFinite(Number(rawHours))) {
+      return Math.max(0, Number(rawHours));
+    }
+    const rawDays = searchParams.get("lead");
+    if (rawDays !== null && Number.isFinite(Number(rawDays))) {
+      return Math.max(0, Math.round(Number(rawDays) * 24));
+    }
+    return 72;
   });
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -252,7 +286,9 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
   const [polling, setPolling] = useState(false);
   const [pollingAll, setPollingAll] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [trackedLocations, setTrackedLocations] = useState<TrackedLocationRecord[]>([]);
+  const [trackedLocations, setTrackedLocations] = useState<
+    TrackedLocationRecord[]
+  >([]);
   const [recentSnapshots, setRecentSnapshots] = useState<SnapshotSummary[]>([]);
   const [shareCopied, setShareCopied] = useState(false);
   const hasUrlUnitsRef = useRef(Boolean(searchParams.get("units")));
@@ -260,25 +296,44 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
 
   const beforeCursor = granularity === "daily" ? dailyBefore : hourlyBefore;
   const afterCursor = granularity === "daily" ? dailyAfter : hourlyAfter;
-
-  const targetFetchDays = useMemo(
-    () => computeFetchDays(granularity, beforeCursor, afterCursor),
-    [afterCursor, beforeCursor, granularity]
+  const rulerSpan = granularity === "daily" ? dailyRulerSpan : hourlyRulerSpan;
+  const rulerStep = granularity === "daily" ? dailyRulerStep : hourlyRulerStep;
+  const rulerSpanHours = useMemo(
+    () => getRulerSpanHours(rulerSpan, granularity),
+    [granularity, rulerSpan]
   );
 
-  // Debounce range expansion fetches slightly while keeping client-side window updates instant
-  const [debouncedFetchDays, setDebouncedFetchDays] = useState(targetFetchDays);
+  const targetFetchQuery = useMemo(() => {
+    const days = computeFetchDays(
+      granularity,
+      beforeCursor,
+      afterCursor,
+      Math.ceil(rulerSpanHours / 24)
+    );
+    return {
+      pastDays: days.pastDays,
+      forecastDays: days.forecastDays,
+      rulerSpanHours,
+      rulerStep,
+    };
+  }, [afterCursor, beforeCursor, granularity, rulerSpanHours, rulerStep]);
+
+  // Debounce range/step upstream fetches slightly while keeping client-side UI instant
+  const [debouncedFetchQuery, setDebouncedFetchQuery] =
+    useState(targetFetchQuery);
   useEffect(() => {
     const timer = setTimeout(() => {
-      setDebouncedFetchDays((prev) =>
-        prev.pastDays === targetFetchDays.pastDays &&
-        prev.forecastDays === targetFetchDays.forecastDays
+      setDebouncedFetchQuery((prev) =>
+        prev.pastDays === targetFetchQuery.pastDays &&
+        prev.forecastDays === targetFetchQuery.forecastDays &&
+        prev.rulerSpanHours === targetFetchQuery.rulerSpanHours &&
+        prev.rulerStep === targetFetchQuery.rulerStep
           ? prev
-          : targetFetchDays
+          : targetFetchQuery
       );
-    }, 180);
+    }, 200);
     return () => clearTimeout(timer);
-  }, [targetFetchDays]);
+  }, [targetFetchQuery]);
 
   // Hydrate browser preferences from localStorage after mount (avoids SSR mismatch)
   useEffect(() => {
@@ -303,6 +358,14 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
             setUnits(savedUnits);
           }
         }
+        if (!hasUrlLangRef.current) {
+          const savedLang = localStorage.getItem(STORAGE_LOCALE_KEY);
+          const resolved = resolveInitialLocale({
+            storedLang: savedLang,
+            navigatorLang: navigator.language,
+          });
+          setLocaleState(resolved);
+        }
       } catch {
         // Ignore storage errors
       }
@@ -310,7 +373,7 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
     return () => window.cancelAnimationFrame(raf);
   }, []);
 
-  // Apply theme attribute to document root
+  // Apply theme & lang attributes to document root
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     try {
@@ -319,6 +382,11 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
       // Ignore
     }
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    document.title = t.app.title;
+  }, [locale, t.app.title]);
 
   // Fetch unified forecast data whenever query dependencies or reloadNonce change
   useEffect(() => {
@@ -331,8 +399,10 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
       name: location.name,
       granularity,
       sources: selectedProviders.join(","),
-      pastDays: String(debouncedFetchDays.pastDays),
-      forecastDays: String(debouncedFetchDays.forecastDays),
+      pastDays: String(debouncedFetchQuery.pastDays),
+      forecastDays: String(debouncedFetchQuery.forecastDays),
+      rulerSpanHours: String(debouncedFetchQuery.rulerSpanHours),
+      rulerStep: debouncedFetchQuery.rulerStep,
     });
     if (location.country) params.set("country", location.country);
     if (location.admin1) params.set("admin1", location.admin1);
@@ -372,8 +442,10 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
       controller.abort();
     };
   }, [
-    debouncedFetchDays.forecastDays,
-    debouncedFetchDays.pastDays,
+    debouncedFetchQuery.forecastDays,
+    debouncedFetchQuery.pastDays,
+    debouncedFetchQuery.rulerSpanHours,
+    debouncedFetchQuery.rulerStep,
     granularity,
     location,
     reloadNonce,
@@ -396,24 +468,33 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
     }
   }, []);
 
-  // Build scrubber stops from loaded runs
-  const scrubberStops = useMemo(() => buildScrubberStops(forecast), [forecast]);
+  // Generate ruler stops directly from the user's configured timespan & step resolution
+  const scrubberStops = useMemo(
+    () =>
+      buildRulerStops({
+        spanHours: rulerSpanHours,
+        step: rulerStep,
+        referenceNowIso: forecast?.generatedAt,
+      }),
+    [forecast?.generatedAt, rulerSpanHours, rulerStep]
+  );
 
-  // Derive active scrubber index purely from semantic selectedLeadDays
+  // Derive active scrubber index purely from semantic selectedLeadHours
   const safeStopIndex = useMemo(() => {
     if (scrubberStops.length === 0) return 0;
     let bestIdx = scrubberStops.length - 1;
     let bestDiff = Infinity;
     scrubberStops.forEach((stop, idx) => {
-      const diff = Math.abs(stop.leadDays - selectedLeadDays);
+      const diff = Math.abs(stop.leadHours - selectedLeadHours);
       if (diff < bestDiff) {
         bestDiff = diff;
         bestIdx = idx;
       }
     });
     return bestIdx;
-  }, [scrubberStops, selectedLeadDays]);
+  }, [scrubberStops, selectedLeadHours]);
 
+  const activeLeadHours = scrubberStops[safeStopIndex]?.leadHours ?? 0;
   const activeLeadDays = scrubberStops[safeStopIndex]?.leadDays ?? 0;
 
   const setStopByIndex = useCallback(
@@ -421,7 +502,7 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
       const clamped = Math.max(0, Math.min(scrubberStops.length - 1, idx));
       const target = scrubberStops[clamped];
       if (target) {
-        setSelectedLeadDays(target.leadDays);
+        setSelectedLeadHours(target.leadHours);
       }
     },
     [scrubberStops]
@@ -432,6 +513,7 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
     if (!forecast) return null;
     return buildVisibleTimeline({
       nowIso: forecast.nowIso,
+      nowLocalHourIso: forecast.nowLocalHourIso,
       granularity: forecast.granularity,
       beforeCursor:
         forecast.granularity === "daily" ? dailyBefore : hourlyBefore,
@@ -465,25 +547,31 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
     params.set("g", granularity);
     params.set("before", String(beforeCursor));
     params.set("after", String(afterCursor));
+    params.set("rspan", String(rulerSpan));
+    params.set("rstep", rulerStep);
     params.set("ruler", rulerMode === "as_of_cursor" ? "asof" : "fixed");
     params.set("group", combineSameMeasurement ? "1" : "0");
     params.set("sources", selectedProviders.join(","));
     params.set("metrics", activeMetrics.join(","));
     params.set("units", units);
+    params.set("lang", locale);
     if (scrubberStops.length > 0) {
-      params.set("lead", String(activeLeadDays));
+      params.set("leadH", String(activeLeadHours));
     }
     router.replace(`/?${params.toString()}`, { scroll: false });
   }, [
-    activeLeadDays,
+    activeLeadHours,
     activeMetrics,
     afterCursor,
     beforeCursor,
     combineSameMeasurement,
     granularity,
+    locale,
     location,
     router,
     rulerMode,
+    rulerSpan,
+    rulerStep,
     scrubberStops.length,
     selectedProviders,
     units,
@@ -492,12 +580,19 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
   // Playback timer
   useEffect(() => {
     if (!isPlaying || scrubberStops.length <= 1) return;
-    const delayMs = playSpeed === 2 ? 320 : playSpeed === 1 ? 650 : 1200;
+    const baseDelay =
+      scrubberStops.length > 40 ? 180 : scrubberStops.length > 16 ? 320 : 650;
+    const delayMs =
+      playSpeed === 2
+        ? Math.max(90, Math.round(baseDelay / 2))
+        : playSpeed === 1
+          ? baseDelay
+          : baseDelay * 2;
     const timer = setInterval(() => {
       const nextIdx = (safeStopIndex + 1) % scrubberStops.length;
       const nextStop = scrubberStops[nextIdx];
       if (nextStop) {
-        setSelectedLeadDays(nextStop.leadDays);
+        setSelectedLeadHours(nextStop.leadHours);
       }
     }, delayMs);
     return () => clearInterval(timer);
@@ -557,14 +652,35 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
     }
   };
 
+  const handleRulerSpanChange = (value: number) => {
+    const clamped = clampRulerSpan(value, granularity);
+    if (granularity === "daily") {
+      setDailyRulerSpan(clamped);
+    } else {
+      setHourlyRulerSpan(clamped);
+    }
+  };
+
+  const handleRulerStepChange = (step: RulerStep) => {
+    if (granularity === "daily") {
+      setDailyRulerStep(step);
+    } else {
+      setHourlyRulerStep(step);
+    }
+  };
+
   const handleResetTimelineDefaults = () => {
     const defaults = DEFAULT_TIMELINE_WINDOW[granularity];
     if (granularity === "daily") {
       setDailyBefore(defaults.before);
       setDailyAfter(defaults.after);
+      setDailyRulerSpan(RULER_SPAN_LIMITS.daily.defaultSpan);
+      setDailyRulerStep(DEFAULT_RULER_STEP.daily);
     } else {
       setHourlyBefore(defaults.before);
       setHourlyAfter(defaults.after);
+      setHourlyRulerSpan(RULER_SPAN_LIMITS.hourly.defaultSpan);
+      setHourlyRulerStep(DEFAULT_RULER_STEP.hourly);
     }
   };
 
@@ -710,231 +826,258 @@ export function WeatherDriftApp({ availableProviders }: WeatherDriftAppProps) {
     }
   };
 
-  // Compute primary KPI stats for the scrubber dock over the active visible timeline
+  // Compute primary KPI stats & active source run for the scrubber dock
   const primaryMetric: MetricKey =
     activeMetrics[0] ?? getDefaultMetrics(granularity)[0];
   const primaryBundle = forecast?.providers[0] ?? null;
 
-  const { primaryDriftStats, primaryStability } = useMemo(() => {
-    if (!primaryBundle || !forecast || !visibleTimeline) {
-      return { primaryDriftStats: null, primaryStability: null };
-    }
-    const scrubbed = selectClosestRun(primaryBundle.runs, activeLeadDays);
-    const latest = selectLatestRun(primaryBundle.runs);
-    const allowedSet = new Set(visibleTimeline.times);
-    const stats = computeRunDriftStats(
-      scrubbed,
-      latest,
-      forecast.observed,
+  const { primaryDriftStats, primaryStability, activeSourceRunLabel } =
+    useMemo(() => {
+      if (!primaryBundle || !forecast || !visibleTimeline) {
+        return {
+          primaryDriftStats: null,
+          primaryStability: null,
+          activeSourceRunLabel: null,
+        };
+      }
+      const scrubbed = selectRunAsOf(primaryBundle.runs, activeLeadDays);
+      const latest = selectLatestRun(primaryBundle.runs);
+      const allowedSet = new Set(visibleTimeline.times);
+      const stats = computeRunDriftStats(
+        scrubbed,
+        latest,
+        forecast.observed,
+        primaryMetric,
+        allowedSet
+      );
+      const volatility = computeRunVolatility(
+        primaryBundle.runs,
+        visibleTimeline.times,
+        primaryMetric
+      );
+      const stability = computeStabilityScore(volatility, primaryMetric);
+      return {
+        primaryDriftStats: stats,
+        primaryStability: stability,
+        activeSourceRunLabel: scrubbed ? formatRunLabel(scrubbed, locale) : null,
+      };
+    }, [
+      activeLeadDays,
+      forecast,
+      locale,
+      primaryBundle,
       primaryMetric,
-      allowedSet
-    );
-    const volatility = computeRunVolatility(
-      primaryBundle.runs,
-      visibleTimeline.times,
-      primaryMetric
-    );
-    const stability = computeStabilityScore(volatility, primaryMetric);
-    return { primaryDriftStats: stats, primaryStability: stability };
-  }, [activeLeadDays, forecast, primaryBundle, primaryMetric, visibleTimeline]);
+      visibleTimeline,
+    ]);
 
   return (
-    <main className="app-shell">
-      {/* Compact single-row top header with collapsible Location & Tracking + Timeline trigger */}
-      <LocationBar
-        location={forecast?.location ?? location}
-        savedLocations={savedLocations}
-        granularity={granularity}
-        beforeCursor={beforeCursor}
-        afterCursor={afterCursor}
-        units={units}
-        theme={theme}
-        tracked={tracked}
-        polling={polling}
-        locationOpen={locationPanelOpen}
-        timelineOpen={timelinePanelOpen}
-        onToggleLocationOpen={() => setLocationPanelOpen((prev) => !prev)}
-        onToggleTimelineOpen={() => setTimelinePanelOpen((prev) => !prev)}
-        onSelectLocation={(loc) => {
-          setLoading(true);
-          setLocation(loc);
-          setPinnedLeadDays(null);
-        }}
-        onToggleFavorite={handleToggleFavorite}
-        onUnitsChange={handleUnitsChange}
-        onToggleTheme={() =>
-          setTheme((prev) => (prev === "dark" ? "light" : "dark"))
-        }
-        onToggleTrack={() => void handleToggleTrack()}
-        onPollNow={() => void handlePollNow()}
-        onOpenSnapshots={() => {
-          const next = !drawerOpen;
-          setDrawerOpen(next);
-          if (next) void loadSnapshotDrawerData();
-        }}
-        onCopyShareLink={() => void handleCopyShareLink()}
-        shareCopied={shareCopied}
-      />
+    <I18nProvider locale={locale} setLocale={handleLocaleChange}>
+      <main className="app-shell">
+        <LocationBar
+          location={forecast?.location ?? location}
+          savedLocations={savedLocations}
+          granularity={granularity}
+          beforeCursor={beforeCursor}
+          afterCursor={afterCursor}
+          rulerSpan={rulerSpan}
+          rulerStep={rulerStep}
+          units={units}
+          theme={theme}
+          tracked={tracked}
+          polling={polling}
+          locationOpen={locationPanelOpen}
+          timelineOpen={timelinePanelOpen}
+          onToggleLocationOpen={() => setLocationPanelOpen((prev) => !prev)}
+          onToggleTimelineOpen={() => setTimelinePanelOpen((prev) => !prev)}
+          onSelectLocation={(loc) => {
+            setLoading(true);
+            setLocation(loc);
+            setPinnedLeadDays(null);
+          }}
+          onToggleFavorite={handleToggleFavorite}
+          onUnitsChange={handleUnitsChange}
+          onToggleTheme={() =>
+            setTheme((prev) => (prev === "dark" ? "light" : "dark"))
+          }
+          onToggleTrack={() => void handleToggleTrack()}
+          onPollNow={() => void handlePollNow()}
+          onOpenSnapshots={() => {
+            const next = !drawerOpen;
+            setDrawerOpen(next);
+            if (next) void loadSnapshotDrawerData();
+          }}
+          onCopyShareLink={() => void handleCopyShareLink()}
+          shareCopied={shareCopied}
+        />
 
-      {/* Collapsible Timeline Window & Ruler Settings */}
-      <TimelineSettingsPanel
-        open={timelinePanelOpen}
-        granularity={granularity}
-        beforeCursor={beforeCursor}
-        afterCursor={afterCursor}
-        rulerMode={rulerMode}
-        onGranularityChange={handleGranularityChange}
-        onBeforeCursorChange={handleBeforeCursorChange}
-        onAfterCursorChange={handleAfterCursorChange}
-        onRulerModeChange={setRulerMode}
-        onResetDefaults={handleResetTimelineDefaults}
-      />
+        <TimelineSettingsPanel
+          open={timelinePanelOpen}
+          granularity={granularity}
+          beforeCursor={beforeCursor}
+          afterCursor={afterCursor}
+          rulerSpan={rulerSpan}
+          rulerStep={rulerStep}
+          rulerMode={rulerMode}
+          onGranularityChange={handleGranularityChange}
+          onBeforeCursorChange={handleBeforeCursorChange}
+          onAfterCursorChange={handleAfterCursorChange}
+          onRulerSpanChange={handleRulerSpanChange}
+          onRulerStepChange={handleRulerStepChange}
+          onRulerModeChange={setRulerMode}
+          onResetDefaults={handleResetTimelineDefaults}
+        />
 
-      <SnapshotDrawer
-        open={drawerOpen}
-        trackedLocations={trackedLocations}
-        recentSnapshots={recentSnapshots}
-        pollingAll={pollingAll}
-        onClose={() => setDrawerOpen(false)}
-        onPollAll={() => void handlePollAll()}
-        onSelectLocation={(loc) => {
-          setLoading(true);
-          setLocation(loc);
-          setDrawerOpen(false);
-        }}
-        onUntrackLocation={(key) => void handleUntrackFromDrawer(key)}
-      />
+        <SnapshotDrawer
+          open={drawerOpen}
+          trackedLocations={trackedLocations}
+          recentSnapshots={recentSnapshots}
+          pollingAll={pollingAll}
+          onClose={() => setDrawerOpen(false)}
+          onPollAll={() => void handlePollAll()}
+          onSelectLocation={(loc) => {
+            setLoading(true);
+            setLocation(loc);
+            setDrawerOpen(false);
+          }}
+          onUntrackLocation={(key) => void handleUntrackFromDrawer(key)}
+        />
 
-      {loading && (
-        <div
-          className="loading-bar"
-          role="progressbar"
-          aria-label="Loading forecast runs"
-        >
-          <div className="loading-bar-inner" />
+        {loading && (
+          <div
+            className="loading-bar"
+            role="progressbar"
+            aria-label={t.app.loadingAria}
+          >
+            <div className="loading-bar-inner" />
+          </div>
+        )}
+
+        {error && (
+          <div className="notice-bar" role="alert">
+            <strong>{t.app.errorPrefix}</strong> {error}
+          </div>
+        )}
+
+        <TimeScrubberDock
+          stops={scrubberStops}
+          activeIndex={safeStopIndex}
+          activeRunLabel={activeSourceRunLabel}
+          isPlaying={isPlaying}
+          playSpeed={playSpeed}
+          rulerMode={rulerMode}
+          rulerStep={rulerStep}
+          cursorIso={visibleTimeline?.cursorIso ?? forecast?.nowIso ?? ""}
+          cursorHourIso={
+            visibleTimeline?.cursorHourIso ?? forecast?.nowLocalHourIso ?? ""
+          }
+          granularity={forecast?.granularity ?? granularity}
+          showLatestOverlay={showLatestOverlay}
+          showActualOverlay={showActualOverlay}
+          showRunFan={showRunFan}
+          pinnedLeadDays={pinnedLeadDays}
+          primaryMetric={primaryMetric}
+          primaryDriftStats={primaryDriftStats}
+          stabilityScore={primaryStability}
+          units={units}
+          onIndexChange={(idx) => {
+            setIsPlaying(false);
+            setStopByIndex(idx);
+          }}
+          onRulerModeChange={setRulerMode}
+          onRulerStepChange={handleRulerStepChange}
+          onTogglePlay={() => setIsPlaying((prev) => !prev)}
+          onCycleSpeed={() =>
+            setPlaySpeed((prev) => (prev === 0.5 ? 1 : prev === 1 ? 2 : 0.5))
+          }
+          onToggleLatest={() => setShowLatestOverlay((prev) => !prev)}
+          onToggleActuals={() => setShowActualOverlay((prev) => !prev)}
+          onToggleRunFan={() => setShowRunFan((prev) => !prev)}
+          onTogglePin={() =>
+            setPinnedLeadDays((prev) =>
+              prev !== null ? null : activeLeadDays
+            )
+          }
+        />
+
+        {forecast && visibleTimeline && (
+          <section
+            className={`charts-grid ${
+              twoColumnLayout && chartGroups.length > 1 ? "two-col" : ""
+            }`}
+            aria-label={t.chart.sectionAria}
+          >
+            {chartGroups.map((group) => (
+              <MetricChartCard
+                key={group.id}
+                group={group}
+                granularity={forecast.granularity}
+                units={units}
+                timelineTimes={visibleTimeline.times}
+                cursorIso={visibleTimeline.cursorIso}
+                realNowIso={visibleTimeline.realNowIso}
+                showRealNowMarker={visibleTimeline.showRealNowMarker}
+                rulerMode={rulerMode}
+                observed={forecast.observed}
+                bundles={forecast.providers}
+                scrubLeadDays={activeLeadDays}
+                pinnedLeadDays={pinnedLeadDays}
+                showLatestOverlay={showLatestOverlay}
+                showActualOverlay={showActualOverlay}
+                showRunFan={showRunFan}
+              />
+            ))}
+          </section>
+        )}
+
+        <div className="settings-divider" ref={bottomSettingsRef}>
+          <span className="panel-label">
+            <ChevronDown size={13} />
+            {t.app.settingsDivider}
+          </span>
+          <span className="search-option-sub mono">
+            {t.app.chartsCount(
+              chartGroups.length,
+              activeMetrics.length,
+              selectedProviders.length
+            )}
+          </span>
         </div>
-      )}
 
-      {error && (
-        <div className="notice-bar" role="alert">
-          <strong>Error loading forecast:</strong> {error}
-        </div>
-      )}
+        <MetricFilter
+          granularity={granularity}
+          units={units}
+          activeMetrics={activeMetrics}
+          chartCount={chartGroups.length}
+          bundles={forecast?.providers ?? []}
+          twoColumnLayout={twoColumnLayout}
+          combineSameMeasurement={combineSameMeasurement}
+          open={metricsPanelOpen}
+          onToggleOpen={() => setMetricsPanelOpen((prev) => !prev)}
+          onToggleMetric={handleToggleMetric}
+          onSelectMetrics={setActiveMetrics}
+          onToggleLayout={() => setTwoColumnLayout((prev) => !prev)}
+          onToggleCombineSameMeasurement={() =>
+            setCombineSameMeasurement((prev) => !prev)
+          }
+        />
 
-      {/* Primary Time-Travel Ruler Dock — positioned right at the top above the charts */}
-      <TimeScrubberDock
-        stops={scrubberStops}
-        activeIndex={safeStopIndex}
-        isPlaying={isPlaying}
-        playSpeed={playSpeed}
-        rulerMode={rulerMode}
-        cursorIso={visibleTimeline?.cursorIso ?? forecast?.nowIso ?? ""}
-        granularity={forecast?.granularity ?? granularity}
-        showLatestOverlay={showLatestOverlay}
-        showActualOverlay={showActualOverlay}
-        showRunFan={showRunFan}
-        pinnedLeadDays={pinnedLeadDays}
-        primaryMetric={primaryMetric}
-        primaryDriftStats={primaryDriftStats}
-        stabilityScore={primaryStability}
-        units={units}
-        onIndexChange={(idx) => {
-          setIsPlaying(false);
-          setStopByIndex(idx);
-        }}
-        onRulerModeChange={setRulerMode}
-        onTogglePlay={() => setIsPlaying((prev) => !prev)}
-        onCycleSpeed={() =>
-          setPlaySpeed((prev) => (prev === 0.5 ? 1 : prev === 1 ? 2 : 0.5))
-        }
-        onToggleLatest={() => setShowLatestOverlay((prev) => !prev)}
-        onToggleActuals={() => setShowActualOverlay((prev) => !prev)}
-        onToggleRunFan={() => setShowRunFan((prev) => !prev)}
-        onTogglePin={() =>
-          setPinnedLeadDays((prev) => (prev !== null ? null : activeLeadDays))
-        }
-      />
-
-      {/* Synchronized Weather Drift Charts — immediately below the ruler */}
-      {forecast && visibleTimeline && (
-        <section
-          className={`charts-grid ${
-            twoColumnLayout && chartGroups.length > 1 ? "two-col" : ""
-          }`}
-          aria-label="Synchronized weather drift charts"
-        >
-          {chartGroups.map((group) => (
-            <MetricChartCard
-              key={group.id}
-              group={group}
-              granularity={forecast.granularity}
-              units={units}
-              timelineTimes={visibleTimeline.times}
-              cursorIso={visibleTimeline.cursorIso}
-              realNowIso={visibleTimeline.realNowIso}
-              showRealNowMarker={visibleTimeline.showRealNowMarker}
-              rulerMode={rulerMode}
-              observed={forecast.observed}
-              bundles={forecast.providers}
-              scrubLeadDays={activeLeadDays}
-              pinnedLeadDays={pinnedLeadDays}
-              showLatestOverlay={showLatestOverlay}
-              showActualOverlay={showActualOverlay}
-              showRunFan={showRunFan}
-            />
-          ))}
-        </section>
-      )}
-
-      {/* Subtle divider & anchor into advanced setup panels below the charts */}
-      <div className="settings-divider" ref={bottomSettingsRef}>
-        <span className="panel-label">
-          <ChevronDown size={13} />
-          Chart Metrics &amp; Data Source Settings
-        </span>
-        <span className="search-option-sub mono">
-          {chartGroups.length} chart{chartGroups.length === 1 ? "" : "s"} ·{" "}
-          {activeMetrics.length} metric{activeMetrics.length === 1 ? "" : "s"} ·{" "}
-          {selectedProviders.length} source
-          {selectedProviders.length === 1 ? "" : "s"}
-        </span>
-      </div>
-
-      {/* Advanced / one-time setup panels moved below the charts, all collapsible */}
-      <MetricFilter
-        granularity={granularity}
-        units={units}
-        activeMetrics={activeMetrics}
-        chartCount={chartGroups.length}
-        bundles={forecast?.providers ?? []}
-        twoColumnLayout={twoColumnLayout}
-        combineSameMeasurement={combineSameMeasurement}
-        open={metricsPanelOpen}
-        onToggleOpen={() => setMetricsPanelOpen((prev) => !prev)}
-        onToggleMetric={handleToggleMetric}
-        onSelectMetrics={setActiveMetrics}
-        onToggleLayout={() => setTwoColumnLayout((prev) => !prev)}
-        onToggleCombineSameMeasurement={() =>
-          setCombineSameMeasurement((prev) => !prev)
-        }
-      />
-
-      <SourceSelector
-        availableProviders={availableProviders}
-        selectedProviders={selectedProviders}
-        compareMode={compareMode}
-        bundles={forecast?.providers ?? []}
-        open={sourcesPanelOpen}
-        onToggleOpen={() => setSourcesPanelOpen((prev) => !prev)}
-        onToggleCompareMode={(next) => {
-          setLoading(true);
-          handleToggleCompareMode(next);
-        }}
-        onSelectProvider={(id) => {
-          setLoading(true);
-          handleSelectProvider(id);
-        }}
-      />
-    </main>
+        <SourceSelector
+          availableProviders={availableProviders}
+          selectedProviders={selectedProviders}
+          compareMode={compareMode}
+          bundles={forecast?.providers ?? []}
+          open={sourcesPanelOpen}
+          onToggleOpen={() => setSourcesPanelOpen((prev) => !prev)}
+          onToggleCompareMode={(next) => {
+            setLoading(true);
+            handleToggleCompareMode(next);
+          }}
+          onSelectProvider={(id) => {
+            setLoading(true);
+            handleSelectProvider(id);
+          }}
+        />
+      </main>
+    </I18nProvider>
   );
 }

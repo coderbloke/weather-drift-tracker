@@ -297,7 +297,7 @@ export const metNorwayProvider: WeatherProvider = {
         locationKey,
         "met_norway",
         params.granularity,
-        24
+        120
       );
 
       const runs: ForecastRun[] = storedRuns.map((run, idx) => {
