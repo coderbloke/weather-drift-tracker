@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Calendar,
   Check,
@@ -13,6 +14,7 @@ import {
   Link2,
   MapPin,
   Moon,
+  Radio,
   RefreshCw,
   Search,
   Star,
@@ -291,6 +293,17 @@ export function LocationBar({
               {shareCopied ? t.header.copied : t.header.share}
             </span>
           </button>
+
+          <Link
+            id="open-live-debug-page"
+            href={`/live?lat=${location.latitude.toFixed(4)}&lon=${location.longitude.toFixed(4)}&name=${encodeURIComponent(location.name)}${location.country ? `&country=${encodeURIComponent(location.country)}` : ""}&units=${units}&lang=${locale}`}
+            className="btn btn-sm"
+            style={{ textDecoration: "none" }}
+            title={t.header.livePageLinkTitle}
+          >
+            <Radio size={13} />
+            <span className="hide-sm">{t.header.livePageLink}</span>
+          </Link>
 
           <button
             id="open-snapshots-drawer"
