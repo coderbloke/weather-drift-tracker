@@ -11,6 +11,8 @@ import { getSqliteSnapshotStore } from "@/lib/storage/sqlite-store";
 import { ensureBackgroundPollerStarted } from "@/lib/storage/poller";
 import type { SnapshotStore } from "@/lib/storage/types";
 import { customDbSkeletonProvider } from "./custom-db-skeleton";
+import { hungarometProvider } from "./hungaromet";
+import { hungarometOdpProvider } from "./hungaromet-odp";
 import { metNorwayProvider } from "./met-norway";
 import {
   createOpenMeteoProvider,
@@ -26,6 +28,8 @@ const openMeteoProviders = OPEN_METEO_MODELS.map((cfg) =>
 const ALL_PROVIDERS: WeatherProvider[] = [
   ...openMeteoProviders,
   metNorwayProvider,
+  hungarometProvider,
+  hungarometOdpProvider,
   customDbSkeletonProvider,
 ];
 

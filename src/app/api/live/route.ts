@@ -132,9 +132,14 @@ export async function GET(request: Request) {
     ? rawSource
     : "open_meteo_best";
 
+  const isInHungary = lat >= 45.7 && lat <= 48.6 && lon >= 16.0 && lon <= 23.0;
   const resolvedTz =
     searchParams.get("tz")?.trim() ||
-    (rawLat === null ? DEFAULT_LOCATION.timezone : undefined);
+    (isInHungary
+      ? "Europe/Budapest"
+      : rawLat === null
+        ? DEFAULT_LOCATION.timezone
+        : undefined);
 
   const location: LocationPoint = {
     id: makeLocationKey(lat, lon),
@@ -173,9 +178,26 @@ export async function GET(request: Request) {
       granularity === "daily" ? nowLocalHourIso.slice(0, 10) : nowLocalHourIso;
     const currentPoint = findCurrentPoint(allPoints, nowIso);
 
-    // Filter forecast list starting from today/current hour (keeping 1 prior step if exact match absent)
-    const livePoints = allPoints.filter((p) => p.time >= nowIso);
-    const displayPoints = livePoints.length > 0 ? livePoints : allPoints;
+    // Observation-only streams (e.g., hungaromet_odp) end at or before now: show full recent history.
+    // Forecast streams include the active slot at the front (e.g., 6-hourly hungaromet slots).
+    const isObservationOnly =
+      allPoints.length > 0 && allPoints[allPoints.length - 1].time <= nowIso;
+    let displayPoints: WeatherDataPoint[];
+    if (isObservationOnly) {
+      displayPoints = allPoints;
+    } else {
+      const livePoints = allPoints.filter((p) => p.time >= nowIso);
+      if (livePoints.length === 0) {
+        displayPoints = allPoints;
+      } else if (
+        currentPoint &&
+        !livePoints.some((p) => p.time === currentPoint.time)
+      ) {
+        displayPoints = [currentPoint, ...livePoints];
+      } else {
+        displayPoints = livePoints;
+      }
+    }
 
     const declaredSet = new Set(bundle.supportedMetrics);
     const granularityMetricKeys = new Set(

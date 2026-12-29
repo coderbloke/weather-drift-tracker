@@ -128,7 +128,7 @@ export function SourceSelector({
                 tag = t.sourcesPanel.skeletonDemoTag;
               } else if (bundle && bundle.runs.length > 0) {
                 tag =
-                  provider.providerId === "met_norway"
+                  !provider.supportsInstantHistory && !provider.isSkeleton
                     ? t.sourcesPanel.snapsCount(bundle.runs.length)
                     : t.sourcesPanel.runsCount(bundle.runs.length);
               }

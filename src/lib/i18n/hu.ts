@@ -237,6 +237,10 @@ export const huDictionary: TranslationDictionary = {
         "Német Meteorológiai Szolgálat (DWD) ICON modellje azonnali 5 napos előzményekkel és 6 órás archív futásokkal.",
       met_norway:
         "Norvég Meteorológiai Intézet (Yr.no) Locationforecast 2.0. Az élő óránkénti frissítések automatikusan mentődnek a helyi SQLite tárolóba.",
+      hungaromet:
+        "Hivatalos HungaroMet (met.hu) 7 napos települési előrejelzés 6 órás bontásban (01/07/13/19 helyi idő). Csak magyarországi településekre; a pillanatképek SQLite-ba mentődnek.",
+      hungaromet_odp:
+        "Hivatalos HungaroMet Nyílt Adattár (odp.met.hu) órás automata mérőállomás-észlelések Magyarországra (a legközelebbi állomás elmúlt ~36 órás mért adatai).",
       custom_db_skeleton:
         "Bővíthető demó csatlakozó, amely saját ütemezett adatgyűjtőhöz és adatbázishoz köthető.",
     },

@@ -235,6 +235,10 @@ export const enDictionary: TranslationDictionary = {
         "German Weather Service (DWD) ICON seamless model with instant D-5 previous runs and 6-hourly archived single runs.",
       met_norway:
         "Norwegian Meteorological Institute Locationforecast 2.0. Live hourly updates are automatically recorded into your local SQLite snapshot store over time.",
+      hungaromet:
+        "Official Hungarian Meteorological Service (met.hu) 7-day settlement forecast table with 6-hourly slots (01/07/13/19 local time). Hungary coverage only; snapshots are saved to SQLite.",
+      hungaromet_odp:
+        "Official HungaroMet Open Data Portal (odp.met.hu) hourly synoptic weather station observations for Hungary (past ~36h actual measurements from the nearest station).",
       custom_db_skeleton:
         "Pluggable demo extension skeleton ready to connect to your own scheduled weather polling & database service.",
     },

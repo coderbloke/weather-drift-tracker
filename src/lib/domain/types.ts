@@ -15,6 +15,8 @@ export type ProviderId =
   | "open_meteo_gfs"
   | "open_meteo_icon"
   | "met_norway"
+  | "hungaromet"
+  | "hungaromet_odp"
   | "custom_db_skeleton";
 
 export type MetricCategory =
